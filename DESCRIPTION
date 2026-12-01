@@ -4,7 +4,7 @@ Title: Sparse Regression Model Search Using the SPIDER Algorithm
 Version: 0.1.0
 Authors@R: c(
     person("Emir", "Karabiber",
-           email = "emk0097@auburn.eduL",
+           email = "emk0097@auburn.edu",
            role = c("aut", "cre")),
     person("Conley", "Menifee",
            role = "aut"),
