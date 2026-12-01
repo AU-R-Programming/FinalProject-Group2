@@ -1,0 +1,10 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.gitignore$
+^\.github$
+^README\.md$
+^AI_USAGE\.md$
+^DESIGN\.md$
+^SPIDER_source\.R$
+^LICENSE\.md$
+^vignettes/final_project\.html$

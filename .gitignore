@@ -1,0 +1,26 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+# R session files
+.Rhistory
+.RData
+.Ruserdata
+
+# RStudio files
+.Rproj.user/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Package check and build output
+*.Rcheck/
+*.tar.gz
+
+# Local environment files
+.Renviron
+
+# R Markdown temporary files
+*_cache/
+*_files/
