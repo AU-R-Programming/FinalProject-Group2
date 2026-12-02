@@ -10,40 +10,49 @@ spider <- function(
     quantile_type = 1
 ) {
   
+  add_warnings_list <- character()
+  errors_list <- character()
+  add_add_warning <- function(message) {
+    add_warnings_list <<- c(add_warnings_list, message)
+  }
+  
+  add_error <- function(message) {
+    errors_list <<- c(errors_list, message)
+  }
   
   if (!is.numeric(y) || !is.vector(y)) {
-    stop("'y' must be a numeric vector")
+    add_error("'y' must be a numeric vector")
   }
   
   if (!is.matrix(X) || !is.numeric(X)) {
-    stop("'X' must be a numeric matrix")
+    add_error("'X' must be a numeric matrix")
   }
   
   if (length(y) != nrow(X)) {
-    stop("'y' must have the same number of observations as rows in X")
+    add_error("'y' must have the same number of observations as rows in X")
   }
   
   if (nrow(X) == 0 || ncol(X) < 2) {
-    stop("'X' must have observations and at least two columns")
+    add_error("'X' must have observations and at least two columns")
   }
   
   if (length(p_max) != 1 || !is.numeric(p_max) ||
       is.na(p_max) || !is.finite(p_max)) {
-    stop("'p_max' must be a finite numeric value")
+    add_error("'p_max' must be a finite numeric value")
   }
   
   if (p_max != floor(p_max)) {
     p_max <- floor(p_max)
-    warning("Decimal removed from argument 'p_max'")
+    add_warning("Decimal removed from argument 'p_max'")
   }
   
   if (p_max < 2 || p_max > ncol(X)) {
-    stop("'p_max' must be between 2 and ncol(X)")
+    add_error("'p_max' must be between 2 and ncol(X)")
   }
   
   if (!is.numeric(q) || length(q) != 1 ||
       is.na(q) || !is.finite(q) || q <= 0 || q >= 1) {
-    stop("'q' must be a number between 0 and 1")
+    add_error("'q' must be a number between 0 and 1")
   }
   
   if (is.null(m)) {
@@ -53,16 +62,16 @@ spider <- function(
   if (!is.numeric(m) || length(m) != 1 ||
       is.na(m) || !is.finite(m) ||
       m < 1 || floor(m) != m) {
-    stop("'m' must be a positive integer")
+    add_error("'m' must be a positive integer")
   }
   
   if (!is.function(eval_func)) {
-    stop("'eval_func' must be a function")
+    add_error("'eval_func' must be a function")
   }
   
   if (!is.numeric(seed) || length(seed) != 1 ||
       is.na(seed) || !is.finite(seed)) {
-    stop("'seed' must be a finite number")
+    add_error("'seed' must be a finite number")
   }
   
   if (!is.numeric(quantile_type) ||
@@ -70,7 +79,7 @@ spider <- function(
       is.na(quantile_type) ||
       quantile_type != floor(quantile_type) ||
       quantile_type < 1 || quantile_type > 9) {
-    stop("'quantile_type' must be an integer between 1 and 9")
+    add_error("'quantile_type' must be an integer between 1 and 9")
   }
   
   
@@ -79,14 +88,14 @@ spider <- function(
     apply(X, 1, function(x) all(is.finite(x)))
   
   if (any(!complete)) {
-    warning("Rows containing missing or non-finite values removed")
+    add_warning("Rows containing missing or non-finite values removed")
   }
   
   y <- y[complete]
   X <- X[complete, , drop = FALSE]
   
   if (length(y) == 0) {
-    stop("No complete observations available")
+    add_error("No complete observations available")
   }
   
   if (is.null(colnames(X))) {
@@ -94,11 +103,11 @@ spider <- function(
   }
   
   if (anyDuplicated(colnames(X))) {
-    stop("Column names of X must be unique")
+    add_error("Column names of X must be unique")
   }
   
   if (length(unique(y)) < 2) {
-    stop("'y' must contain at least two distinct values")
+    add_error("'y' must contain at least two distinct values")
   }
   
   # Set random seed for reproducibility if needed
@@ -114,42 +123,74 @@ spider <- function(
       check.names = FALSE
     )
     
-    if (identical(family, "gaussian")) {
-      fit <- lm(y ~ ., data = data)
-    } else {
+    tryCatch(
       
-      fam <- if (is.character(family)) {
-        switch(
-          family,
-          binomial = binomial(),
-          poisson = poisson(),
-          Gamma = Gamma(),
-          stop("Unsupported family")
+      withCallingHandlers({
+        
+        if (identical(family, "gaussian")) {
+          fit <- lm(y ~ ., data = data)
+        } else {
+          
+          fam <- if (is.character(family)) {
+            switch(
+              family,
+              binomial = binomial(),
+              poisson = poisson(),
+              Gamma = Gamma(),
+              stop("Unsupported family")
+            )
+          } else {
+            family
+          }
+          
+          fit <- glm(y ~ ., data = data, family = fam)
+        }
+        
+        score <- eval_func(fit)
+        
+        if (length(score) != 1 ||
+            !is.numeric(score) ||
+            !is.finite(score)) {
+          stop("'eval_func' must return one finite numeric value")
+        }
+        
+        list(
+          model = vars,
+          score = as.numeric(score)
         )
-      } else {
-        family
-      }
+        
+      },
       
-      fit <- glm(y ~ ., data = data, family = fam)
-    }
-    
-    score <- eval_func(fit)
-    
-    if (length(score) != 1 ||
-        !is.numeric(score) ||
-        !is.finite(score)) {
-      stop("'eval_func' must return one finite numeric value")
-    }
-    
-    list(
-      model = vars,
-      score = as.numeric(score)
+      warning = function(w) {
+        
+        add_warning(
+          paste0(
+            "Model: ", paste(vars, collapse = " + "),
+            " | ", conditionMessage(w)
+          )
+        )
+        
+        invokeRestart("muffleWarning")
+      }),
+      
+      error = function(e) {
+        
+        add_error(
+          paste0(
+            "Model: ", paste(vars, collapse = " + "),
+            " | ", conditionMessage(e)
+          )
+        )
+        
+        NULL
+      }
     )
   }
   
 
   
   singleton <- vector("list", ncol(X))
+  group <- vector("list", p_max)
   
   for (i in seq_len(ncol(X))) {
     
@@ -191,15 +232,22 @@ spider <- function(
   
 
   
-  groups <- vector("list", p_max)
+  selected_group <- vector("list", p_max)
   
-  groups[[1]] <- model_new
+  
+  selected_group[[1]] <- model_new
   
 
   
   n <- length(model_new)
   
   d <- 2
+  
+  criteria <- numeric()
+  threshold <- numeric()
+  threshold[1] <- names(singleton_scores)[1]
+  
+  stopping_reason <- character()
   
   while (d <= p_max && length(model_new) > 0) {
     
@@ -208,6 +256,8 @@ spider <- function(
     new_scores <- numeric()
     
     iterations <- 0
+    
+    
     
     for (i in retained_vars) {
       
@@ -243,10 +293,13 @@ spider <- function(
         
         new_scores[iterations] <- result$score
         
+        criteria[iterations] <- result$score
+        
         n <- n + 1
       }
       
       if (n >= m) {
+        stopping_reason <- "The maximum allowed number of models was reached"
         break
       }
     }
@@ -276,21 +329,46 @@ spider <- function(
     model_new <- new_models[seq_len(nretained)]
     
     # Store models of current dimension
-    groups[[d]] <- model_new
+    selected_group[[d]] <- matrix(match(unlist(model_new),colnames(X)),ncol = d, byrow = T)
+    #unselected groups included
+    group[[d]] <- matrix(match(unlist(new_models), colnames(X)), ncol = d, byrow = T)
     
+    #Works exclusively for decreasing measures like AIC
+    threshold[d] <- new_models[1]
     d <- d + 1
   }
+  #Presentation is in matrix form
+  selected_group[[1]] <- matrix(match(unlist(model_new), colnames(X))[1:max(1, round(q * ncol(X)))],ncol = 1, byrow = T)
+  group[[1]] <- which(colnames(X) %in% colnames(X))
   
-  
-  names(groups) <- paste0(
+  names(selected_group) <- paste0(
     "dimension_",
     seq_len(p_max)
   )
   
-  return(groups)
+  
+ #spider object
+  id_screening <- match(names(singleton_scores),colnames(X))
+  names(singleton_scores) <- NULL
+  
+  meta <- list(Y = y, X = X, Family = family, Criterion_Label = deparse(substitute(eval_func)) ,quantile_type = q, seed_rule = seed,
+               completed_depth = d -1, stopping_reason = stopping_reason, warnings = add_warnings_list, errors = errors_list)
+  
+  if(length(model_new) <= 0){
+    stopping_reason <- "All possible models have been created"
+  }
+  
+  if(d > p_max){
+    stopping_reason <- "The maximum dimensions have been reached"
+  }
+  spider <- list(id_screening = id_screening, group = group, selected_group = selected_group,
+                 criteria = c(singleton_scores, criteria), threshold = threshold, meta = meta)
+  class(spider) <- "spider"
+  #return(spider)
+  
+  return(spider)
 }
 
-y <- mtcars$mpg
-x <- as.matrix(mtcars[2:8])
 
-spider(y,x,2,0.5)
+
+
