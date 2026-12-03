@@ -17,3 +17,17 @@ The original SPIDER object, invisibly.
 \description{
 Displays a concise overview of a fitted SPIDER object.
 }
+\examples{
+fit <- structure(
+  list(
+    group = list(matrix(1:3, ncol = 1)),
+    criteria = list(c(100, 105, 110)),
+    selected_group = list(c(1L, 2L)),
+    id_screening = c(1L, 2L),
+    thresholds = 105,
+    meta = list(completed_depth = 1L)
+  ),
+  class = "spider"
+)
+print(fit)
+}

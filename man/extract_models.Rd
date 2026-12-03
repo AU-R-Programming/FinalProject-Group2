@@ -18,6 +18,16 @@ A data frame with the following columns:
   \item{selected}{Whether the model was retained.}
   \item{model_key}{Canonical comma-separated predictor key.}
 }
+
+#' @examples
+\dontrun{
+X <- as.matrix(mtcars[, 2:8])
+y <- mtcars$mpg
+
+fit <- spider(y, X, p_max = 3, q = 0.5, seed = 123)
+models <- extract_models(fit)
+head(models)
+}
 }
 \description{
 Converts a SPIDER model search into a tidy data frame
