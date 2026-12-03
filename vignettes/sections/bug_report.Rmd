@@ -50,10 +50,14 @@ algorithm attempted to call `add_warning()`.
 Because the function names were inconsistent, R could
 not locate the intended warning handler.
 
-#### Proposed Correction
 
-The proposed correction is to rename the internal
-warning handler consistently:
+#### Implemented Correction
+
+The warning handler was renamed from
+`add_add_warning()` to `add_warning()`.
+
+The correction was implemented by Conley Menifee
+in Git commit `9071386` on December 2, 2026.
 
 ```{r warning-handler-fix, eval=FALSE}
 add_warning <- function(message) {
@@ -63,12 +67,36 @@ add_warning <- function(message) {
 
 #### Regression Testing
 
-A regression test will be added to verify that argument
-validation no longer fails because of an undefined
-warning handler.
+A regression test was added to
+`tests/testthat/test-edge-cases.R` to verify that
+a decimal value of p_max no longer causes an
+undefined-function error.
 
-#### Verification Status
+The test checks the returned S3 class, completed
+search depth, and recorded warning message.
 
-The original failure has been reproduced successfully.
-The proposed correction and regression test remain
-to be verified against the updated implementation.
+#### Verification of Corrected Behavior
+
+On December 3, 2026, the original reproducible
+example was executed again against the corrected
+implementation.
+
+The function completed successfully and returned
+the following results:
+
+| Verification | Observed result |
+|---|---|
+| Object class | spider |
+| Recorded warning | Decimal removed from argument 'p_max' |
+| Completed search depth | 2 |
+| Undefined-function error | No longer occurred |
+
+The original warning-handler failure was therefore
+successfully corrected and manually verified.
+
+A separate metadata issue was observed: the stopping
+reason was empty. This issue is independent of the
+original warning-handler bug.
+
+The complete automated regression suite must be
+rerun after baseline algorithm integration.
