@@ -66,6 +66,76 @@ To be added.
 
 The proposed package configuration and documentation will be reviewed against the project instructions and validated using R package development tools. Actual validation results and modifications will be recorded as development progresses.
 
+AI assistance:
+- Initial implementation of print.spider(), summary.spider(),
+  plot.spider(), and extract_models().
+- Roxygen2 documentation.
+- Construction of a controlled mock SPIDER object.
+- Suggestions for correctness checks.
+
+Human validation:
+- Executed all four functions independently in RStudio.
+- Verified that 8 evaluated models and 6 retained models
+  were reported correctly.
+- Verified the dimension-specific summary statistics.
+- Visually inspected the generated bar plot.
+- Confirmed that the extracted data frame contained
+  8 rows and 5 columns.
+- Executed seven stopifnot() assertions successfully.
+
+Result:
+All preliminary manual checks passed. Compatibility with
+the completed baseline algorithm remains to be verified.
+
+
+
+### Automated Testing and Failure Analysis
+
+Date: December 2, 2026
+
+AI system: ChatGPT
+
+#### Automated Method Testing
+
+ChatGPT assisted with the development of automated
+tests for the S3 methods and model extraction function.
+
+The tests were executed independently in RStudio
+using a controlled mock SPIDER object.
+
+Observed results:
+
+- Passed assertions: 41
+- Failed assertions: 0
+- Test warnings: 0
+- Skipped assertions: 0
+
+Additional DESCRIPTION formatting warnings were
+identified outside the test assertions.
+
+#### Identification of an Implementation Bug
+
+During an AI-assisted review of SPIDER_source.R,
+an inconsistent warning-handler name was identified.
+
+The AI suggested that providing a decimal p_max
+argument could reproduce the failure.
+
+This suggestion was tested manually using reproducible
+synthetic data with seed 123.
+
+The observed error was:
+
+    could not find function "add_warning"
+
+The original failure was successfully reproduced.
+A correction was proposed and documented for review
+by the baseline algorithm developer.
+
+Verification of the corrected implementation remains
+pending.
+
+
 ### 3.3. Dawson
 
 **AI systems used:**

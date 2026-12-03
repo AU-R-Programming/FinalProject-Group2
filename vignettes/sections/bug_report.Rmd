@@ -1,0 +1,74 @@
+
+## Failure Analysis
+
+### Bug 1: Undefined Warning Handler
+
+#### Description
+
+During testing of the initial SPIDER implementation,
+a runtime error was discovered in the argument validation
+process. Providing a decimal value for `p_max` caused the
+function to terminate unexpectedly.
+
+#### Reproducible Example
+
+```{r bug-example, eval=FALSE}
+set.seed(123)
+
+X_bug <- matrix(
+  rnorm(100 * 5),
+  nrow = 100,
+  ncol = 5
+)
+
+y_bug <- 2 * X_bug[, 1] + rnorm(100)
+
+spider(
+  y = y_bug,
+  X = X_bug,
+  p_max = 2.5,
+  q = 0.8,
+  seed = 123
+)
+```
+
+#### Observed Behavior
+
+The following error was reproduced in RStudio:
+
+```
+Error in add_warning("Decimal removed from argument 'p_max'"):
+  could not find function "add_warning"
+```
+
+#### Underlying Cause
+
+The internal warning handler was defined as
+`add_add_warning()`, while subsequent sections of the
+algorithm attempted to call `add_warning()`.
+
+Because the function names were inconsistent, R could
+not locate the intended warning handler.
+
+#### Proposed Correction
+
+The proposed correction is to rename the internal
+warning handler consistently:
+
+```{r warning-handler-fix, eval=FALSE}
+add_warning <- function(message) {
+  add_warnings_list <<- c(add_warnings_list, message)
+}
+```
+
+#### Regression Testing
+
+A regression test will be added to verify that argument
+validation no longer fails because of an undefined
+warning handler.
+
+#### Verification Status
+
+The original failure has been reproduced successfully.
+The proposed correction and regression test remain
+to be verified against the updated implementation.
