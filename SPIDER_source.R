@@ -13,7 +13,7 @@ spider <- function(
   
   add_warnings_list <- character()
   errors_list <- character()
-  add_add_warning <- function(message) {
+  add_warning <- function(message) {
     add_warnings_list <<- c(add_warnings_list, message)
   }
   
