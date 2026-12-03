@@ -1,3 +1,4 @@
+#Base Function
 spider <- function(
     y,
     X,
@@ -370,5 +371,5 @@ spider <- function(
 }
 
 
-
+#
 
