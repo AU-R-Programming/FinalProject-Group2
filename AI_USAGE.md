@@ -12,7 +12,7 @@ AI assistance was used to support project organization, software development, de
 |---|---|---|---|
 | Emir Karabiber | OpenAI ChatGPT | Project organization, package engineering, implementation, testing, debugging, and documentation | To be added by Emir |
 | Conley Menifee | To be completed by Conley | Pending | Pending |
-| Dawson Miskelly | To be completed by Dawson | Pending | Pending |
+| Dawson Miskelly | Claude Code (Anthropic); others to be completed by Dawson | Pending | [dawson_claude_code_chat.txt](dawson_claude_code_chat.txt) |
 
 ## 3. Individual AI Usage
 
@@ -256,7 +256,7 @@ To be completed.
 
 **Conversation links or exports:**
 
-To be completed.
+- Claude Code session export: [dawson_claude_code_chat.txt](dawson_claude_code_chat.txt)
 
 **Modifications and validation:**
 
