@@ -176,23 +176,60 @@ spider <- function(
     )
   }
   
+  clean_stop <- function(reason) {
+    stopping_reason <<- reason
+    completed_depth <- length(group)
+    if (completed_depth > 0L) {
+      dim_names <- paste0("dimension_", seq_len(completed_depth))
+      names(group) <- dim_names
+      names(selected_group) <- dim_names
+      names(criteria) <- dim_names
+    }
+    meta <- list(
+      Y = y,
+      X = X,
+      Family = family,
+      Criterion_Label = deparse(substitute(eval_func)),
+      quantile = q,
+      quantile_type = quantile_type,
+      candidate_cap = m,
+      seed_rule = seed,
+      completed_depth = completed_depth,
+      stopping_reason = stopping_reason,
+      warnings = warnings_list,
+      errors = errors_list
+    )
+    out <- list(
+      id_screening = if (length(group) >= 1L) as.vector(group[[1]]) else integer(),
+      group = group,
+      selected_group = selected_group,
+      criteria = criteria,
+      thresholds = as.numeric(thresholds),
+      meta = meta
+    )
+    class(out) <- "spider"
+    return(out)
+  }
+  
   # --- Dimension 1: all singletons ---
   p_total <- ncol(X)
   all_singleton_idx <- seq_len(p_total)
   singleton_scores <- vapply(all_singleton_idx, fit_model_by_idx, numeric(1))
   
-  if (any(is.na(singleton_scores))) {
-    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
-  }
-  
   group <- list()
   selected_group <- list()
   criteria <- list()
   thresholds <- numeric()
+  stopping_reason <- NULL
   
-  group_1 <- matrix(as.integer(all_singleton_idx), ncol = 1L)
+  if (all(is.na(singleton_scores))) {
+    return(clean_stop("Stopped cleanly: all singleton candidate models failed"))
+  }
+  
+  valid_1 <- !is.na(singleton_scores)
+  group_1 <- matrix(as.integer(all_singleton_idx[valid_1]), ncol = 1L)
   group[[1]] <- group_1
-  criteria[[1]] <- as.numeric(singleton_scores)
+  criteria[[1]] <- as.numeric(singleton_scores[valid_1])
   
   thresh_1 <- as.numeric(
     quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
@@ -208,10 +245,10 @@ spider <- function(
   storage.mode(sel_1) <- "integer"
   selected_group[[1]] <- sel_1
   
+  # Keep the expansion pool from shrinking by retaining all valid singletons
   parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
-  retained_pool <- sort(unique(unlist(parent_models)))
+  expansion_pool <- as.integer(group_1[, 1L])
   
-  stopping_reason <- NULL
   d <- 2L
   
   # --- Higher dimensions: 2 .. p_max ---
@@ -220,7 +257,7 @@ spider <- function(
     
     for (p_idx in seq_along(parent_models)) {
       base_cols <- parent_models[[p_idx]]
-      for (add_col in retained_pool) {
+      for (add_col in expansion_pool) {
         if (!(add_col %in% base_cols)) {
           cand <- sort(as.integer(c(base_cols, add_col)))
           candidates_list[[length(candidates_list) + 1L]] <- cand
@@ -251,7 +288,7 @@ spider <- function(
     valid_mask <- !is.na(dim_scores)
     
     if (!any(valid_mask)) {
-      stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+      return(clean_stop(paste0("Stopped cleanly: all candidate models failed at dimension ", d)))
     }
     
     candidates_list <- candidates_list[valid_mask]
@@ -278,15 +315,25 @@ spider <- function(
     selected_group[[d]] <- sel_d
     
     parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
-    retained_pool <- sort(unique(unlist(parent_models)))
+    expansion_pool <- sort(unique(c(expansion_pool, unlist(parent_models))))
     
     d <- d + 1L
+  }
+  
+  # Convert selected_group entries into matching row indices of group for each dimension
+  selected_group_indices <- vector("list", length(group))
+  for (idx in seq_along(group)) {
+    g_mat <- group[[idx]]
+    s_mat <- selected_group[[idx]]
+    g_keys <- apply(g_mat, 1L, paste, collapse = ",")
+    s_keys <- apply(s_mat, 1L, paste, collapse = ",")
+    selected_group_indices[[idx]] <- as.integer(match(s_keys, g_keys))
   }
   
   completed_depth <- length(group)
   dim_names <- paste0("dimension_", seq_len(completed_depth))
   names(group) <- dim_names
-  names(selected_group) <- dim_names
+  names(selected_group_indices) <- dim_names
   names(criteria) <- dim_names
   
   if (is.null(stopping_reason)) {
@@ -313,8 +360,9 @@ spider <- function(
   )
   
   spider <- list(
+    id_screening = as.vector(group[[1]]),
     group = group,
-    selected_group = selected_group,
+    selected_group = selected_group_indices,
     criteria = criteria,
     thresholds = as.numeric(thresholds),
     meta = meta
@@ -510,51 +558,172 @@ spider_diversity <- function(
     )
   }
   
+  # --- Jaccard similarity helper ---
+  jaccard <- function(a, b) {
+    intersection <- length(intersect(a, b))
+    union_len <- length(a) + length(b) - intersection
+    if (union_len == 0L) return(0)
+    intersection / union_len
+  }
+  
+  # --- Filter candidates by Jaccard similarity before score selection ---
+  filter_by_jaccard <- function(cand_mat, dim_cols) {
+    n_rows <- nrow(cand_mat)
+    sim_flags <- logical(n_rows)
+    kept_rows <- integer()
+    
+    if (n_rows >= 1L) {
+      kept_rows <- 1L
+      if (n_rows > 1L) {
+        for (i in 2:n_rows) {
+          cand_row <- cand_mat[i, ]
+          is_redundant <- FALSE
+          
+          for (k in kept_rows) {
+            if (jaccard(cand_row, cand_mat[k, ]) >= in_jaccard) {
+              is_redundant <- TRUE
+              break
+            }
+          }
+          
+          if (is_redundant) {
+            sim_flags[i] <- TRUE
+          } else {
+            kept_rows <- c(kept_rows, i)
+          }
+        }
+      }
+    }
+    
+    excl_mat <- cand_mat[sim_flags, , drop = FALSE]
+    storage.mode(excl_mat) <- "integer"
+    dim(excl_mat) <- c(sum(sim_flags), dim_cols)
+    storage.mode(excl_mat) <- "integer"
+    
+    kept_mat <- cand_mat[kept_rows, , drop = FALSE]
+    storage.mode(kept_mat) <- "integer"
+    
+    list(
+      kept_rows = kept_rows,
+      kept_mat = kept_mat,
+      excluded_mat = excl_mat,
+      too_similar = sim_flags
+    )
+  }
+  
+  group <- list()
+  selected_mats <- list()
+  excluded_group <- list()
+  too_similar <- list()
+  criteria <- list()
+  thresholds <- numeric()
+  stopping_reason <- NULL
+  
+  clean_stop <- function(reason) {
+    stopping_reason <<- reason
+    completed_depth <- length(group)
+    if (completed_depth > 0L) {
+      dim_names <- paste0("dimension_", seq_len(completed_depth))
+      names(group) <- dim_names
+      names(excluded_group) <- dim_names
+      names(too_similar) <- dim_names
+      names(criteria) <- dim_names
+    }
+    
+    selected_group_indices <- vector("list", completed_depth)
+    if (completed_depth > 0L) {
+      for (idx in seq_len(completed_depth)) {
+        g_mat <- group[[idx]]
+        s_mat <- selected_mats[[idx]]
+        g_keys <- apply(g_mat, 1L, paste, collapse = ",")
+        s_keys <- if (nrow(s_mat) > 0L) apply(s_mat, 1L, paste, collapse = ",") else character()
+        selected_group_indices[[idx]] <- as.integer(match(s_keys, g_keys))
+      }
+      names(selected_group_indices) <- paste0("dimension_", seq_len(completed_depth))
+    }
+    
+    meta <- list(
+      Y = y,
+      X = X,
+      Family = family,
+      Criterion_Label = deparse(substitute(eval_func)),
+      quantile = q,
+      quantile_type = quantile_type,
+      in_jaccard = in_jaccard,
+      candidate_cap = m,
+      seed_rule = seed,
+      completed_depth = completed_depth,
+      stopping_reason = stopping_reason,
+      warnings = warnings_list,
+      errors = errors_list
+    )
+    
+    out <- list(
+      id_screening = if (length(group) >= 1L) as.vector(group[[1]]) else integer(),
+      group = group,
+      selected_group = selected_group_indices,
+      excluded_group = excluded_group,
+      too_similar = too_similar,
+      criteria = criteria,
+      thresholds = as.numeric(thresholds),
+      meta = meta
+    )
+    class(out) <- "spider"
+    return(out)
+  }
+  
   # --- Dimension 1: all singletons ---
   p_total <- ncol(X)
   all_singleton_idx <- seq_len(p_total)
   singleton_scores <- vapply(all_singleton_idx, fit_model_by_idx, numeric(1))
   
-  if (any(is.na(singleton_scores))) {
-    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  if (all(is.na(singleton_scores))) {
+    return(clean_stop("Stopped cleanly: all singleton candidate models failed"))
   }
   
-  group <- list()
-  selected_group <- list()
-  criteria <- list()
-  thresholds <- numeric()
+  valid_1 <- !is.na(singleton_scores)
+  group_1 <- matrix(as.integer(all_singleton_idx[valid_1]), ncol = 1L)
+  scores_1 <- as.numeric(singleton_scores[valid_1])
   
-  group_1 <- matrix(as.integer(all_singleton_idx), ncol = 1L)
   group[[1]] <- group_1
-  criteria[[1]] <- as.numeric(singleton_scores)
+  criteria[[1]] <- scores_1
   
+  # Jaccard filter before score selection
+  jac_1 <- filter_by_jaccard(group_1, dim_cols = 1L)
+  excluded_group[[1]] <- jac_1$excluded_mat
+  too_similar[[1]] <- jac_1$too_similar
+  
+  jac_kept_mat_1 <- jac_1$kept_mat
+  jac_kept_scores_1 <- scores_1[jac_1$kept_rows]
+  
+  # Score selection on the Jaccard-selected groups
   thresh_1 <- as.numeric(
-    quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
+    quantile(jac_kept_scores_1, probs = q, type = quantile_type, names = FALSE)
   )
   thresholds[1] <- thresh_1
   
-  retained_rows_1 <- which(criteria[[1]] <= thresh_1)
-  if (length(retained_rows_1) == 0) {
-    retained_rows_1 <- which.min(criteria[[1]])
+  retained_idx_1 <- which(jac_kept_scores_1 <= thresh_1)
+  if (length(retained_idx_1) == 0L) {
+    retained_idx_1 <- which.min(jac_kept_scores_1)
   }
   
-  sel_1 <- group_1[retained_rows_1, , drop = FALSE]
+  sel_1 <- jac_kept_mat_1[retained_idx_1, , drop = FALSE]
   storage.mode(sel_1) <- "integer"
-  selected_group[[1]] <- sel_1
+  selected_mats[[1]] <- sel_1
   
+  # Non-shrinking expansion pool across dimensions
   parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
-  retained_pool <- sort(unique(unlist(parent_models)))
+  expansion_pool <- as.integer(group_1[, 1L])
   
-  stopping_reason <- NULL
   d <- 2L
   
   # --- Higher dimensions: 2 .. p_max ---
-  while (d <= p_max && length(parent_models) > 0) {
+  while (d <= p_max && length(parent_models) > 0L) {
     candidates_list <- list()
     
     for (p_idx in seq_along(parent_models)) {
       base_cols <- parent_models[[p_idx]]
-      for (add_col in retained_pool) {
+      for (add_col in expansion_pool) {
         if (!(add_col %in% base_cols)) {
           cand <- sort(as.integer(c(base_cols, add_col)))
           candidates_list[[length(candidates_list) + 1L]] <- cand
@@ -562,7 +731,7 @@ spider_diversity <- function(
       }
     }
     
-    if (length(candidates_list) == 0) {
+    if (length(candidates_list) == 0L) {
       stopping_reason <- "No additional candidate models could be formed"
       break
     }
@@ -585,34 +754,43 @@ spider_diversity <- function(
     valid_mask <- !is.na(dim_scores)
     
     if (!any(valid_mask)) {
-      stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+      return(clean_stop(paste0("Stopped cleanly: all candidate models failed at dimension ", d)))
     }
     
     candidates_list <- candidates_list[valid_mask]
-    dim_scores <- dim_scores[valid_mask]
+    dim_scores <- as.numeric(dim_scores[valid_mask])
     
     cand_matrix <- do.call(rbind, candidates_list)
     storage.mode(cand_matrix) <- "integer"
     
     group[[d]] <- cand_matrix
-    criteria[[d]] <- as.numeric(dim_scores)
+    criteria[[d]] <- dim_scores
     
+    # Jaccard filter before score selection
+    jac_d <- filter_by_jaccard(cand_matrix, dim_cols = d)
+    excluded_group[[d]] <- jac_d$excluded_mat
+    too_similar[[d]] <- jac_d$too_similar
+    
+    jac_kept_mat_d <- jac_d$kept_mat
+    jac_kept_scores_d <- dim_scores[jac_d$kept_rows]
+    
+    # Score selection on the Jaccard-selected groups
     thresh_d <- as.numeric(
-      quantile(criteria[[d]], probs = q, type = quantile_type, names = FALSE)
+      quantile(jac_kept_scores_d, probs = q, type = quantile_type, names = FALSE)
     )
     thresholds[d] <- thresh_d
     
-    retained_rows_d <- which(criteria[[d]] <= thresh_d)
-    if (length(retained_rows_d) == 0) {
-      retained_rows_d <- which.min(criteria[[d]])
+    retained_idx_d <- which(jac_kept_scores_d <= thresh_d)
+    if (length(retained_idx_d) == 0L) {
+      retained_idx_d <- which.min(jac_kept_scores_d)
     }
     
-    sel_d <- cand_matrix[retained_rows_d, , drop = FALSE]
+    sel_d <- jac_kept_mat_d[retained_idx_d, , drop = FALSE]
     storage.mode(sel_d) <- "integer"
-    selected_group[[d]] <- sel_d
+    selected_mats[[d]] <- sel_d
     
     parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
-    retained_pool <- sort(unique(unlist(parent_models)))
+    expansion_pool <- sort(unique(c(expansion_pool, unlist(parent_models))))
     
     d <- d + 1L
   }
@@ -620,8 +798,20 @@ spider_diversity <- function(
   completed_depth <- length(group)
   dim_names <- paste0("dimension_", seq_len(completed_depth))
   names(group) <- dim_names
-  names(selected_group) <- dim_names
+  names(excluded_group) <- dim_names
+  names(too_similar) <- dim_names
   names(criteria) <- dim_names
+  
+  # Convert final selected models into matching row indices of group[[idx]]
+  selected_group_indices <- vector("list", completed_depth)
+  for (idx in seq_len(completed_depth)) {
+    g_mat <- group[[idx]]
+    s_mat <- selected_mats[[idx]]
+    g_keys <- apply(g_mat, 1L, paste, collapse = ",")
+    s_keys <- if (nrow(s_mat) > 0L) apply(s_mat, 1L, paste, collapse = ",") else character()
+    selected_group_indices[[idx]] <- as.integer(match(s_keys, g_keys))
+  }
+  names(selected_group_indices) <- dim_names
   
   if (is.null(stopping_reason)) {
     if (completed_depth >= p_max) {
@@ -630,53 +820,7 @@ spider_diversity <- function(
       stopping_reason <- "No further models could be expanded"
     }
   }
-  jaccard <- function(a, b) {
-    intersection <- length(intersect(a, b))
-    union_len <- length(a) + length(b) - intersection
-    if (union_len == 0L) return(0)
-    intersection / union_len
-  }
   
-  too_similar <- vector("list", length(selected_group))
-  excluded_group <- list(NA,3)
-  for (e in seq_along(selected_group)) {
-    mat_e <- selected_group[[e]]
-    storage.mode(mat_e) <- "integer"
-    selected_group[[e]] <- mat_e
-    
-    n_rows <- nrow(mat_e)
-    sim_flags <- logical(n_rows)
-    
-    if (n_rows > 1L) {
-      kept_rows <- 1L
-      
-      for (i in 2:n_rows) {
-        cand_row <- mat_e[i, ]
-        is_redundant <- FALSE
-        
-        for (k in kept_rows) {
-          if (jaccard(cand_row, mat_e[k, ]) >= in_jaccard) {
-            is_redundant <- TRUE
-            break
-          }
-        }
-        
-        if (is_redundant) {
-          sim_flags[i] <- TRUE
-        } else {
-          kept_rows <- c(kept_rows, i)
-        }
-      }
-    }
-    
-    too_similar[[e]] <- sim_flags
-    excluded_group[[e]] <- matrix(unlist(selected_group[[e]]),ncol = e)[sim_flags,,drop = F]
-    selected_group[[e]]<- matrix(unlist(selected_group[[e]]),ncol = e)[!sim_flags,,drop = F]
-    
-  }
-  
-  names(selected_group) <- dim_names
-  names(too_similar) <- dim_names
   meta <- list(
     Y = y,
     X = X,
@@ -684,6 +828,7 @@ spider_diversity <- function(
     Criterion_Label = deparse(substitute(eval_func)),
     quantile = q,
     quantile_type = quantile_type,
+    in_jaccard = in_jaccard,
     candidate_cap = m,
     seed_rule = seed,
     completed_depth = completed_depth,
@@ -693,15 +838,15 @@ spider_diversity <- function(
   )
   
   spider <- list(
+    id_screening = as.vector(group[[1]]),
     group = group,
-    selected_group = na.omit(selected_group),
+    selected_group = selected_group_indices,
     excluded_group = excluded_group,
     criteria = criteria,
     thresholds = as.numeric(thresholds),
     meta = meta
   )
   class(spider) <- "spider"
-  
   
   spider
 }
