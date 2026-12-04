@@ -1,3 +1,70 @@
+#' SPIDER model search
+#'
+#' Searches sparse regression models dimension by dimension. Every
+#' single-predictor model is fitted first, and the predictors whose
+#' criterion is at or below the empirical `q`-quantile are retained as the
+#' screened set. Retained models of dimension `d` are then grown by adding
+#' one screened predictor at a time. Candidates are put in canonical
+#' (sorted) order and deduplicated; if more than `m` remain, `m` of them are
+#' drawn uniformly at random. Models whose criterion is at or below the
+#' `q`-quantile of their dimension are retained as parents.
+#'
+#' @section Retention and ties:
+#' Retention uses `criterion <= threshold`, so models tied with the
+#' threshold are all retained. The threshold is
+#' `stats::quantile(scores, probs = q, type = quantile_type)`.
+#'
+#' @section Failed and non-finite fits:
+#' A candidate whose fit fails, or whose criterion is not one finite number,
+#' is dropped from `group` and `criteria`, and its message is recorded in
+#' `meta$errors`. Warnings raised while fitting are recorded in
+#' `meta$warnings`.
+#'
+#' @section Stopping:
+#' The search stops when `p_max` is reached, when no new candidate can be
+#' formed from the screened predictors, or when every candidate at a
+#' dimension fails. The reason is stored in `meta$stopping_reason`.
+#'
+#' @param y Numeric response vector.
+#' @param X Numeric predictor matrix with at least two columns. Columns
+#'   without names are named `X1`, `X2`, and so on.
+#' @param p_max Largest model dimension to search, between 2 and
+#'   `ncol(X)`. A decimal value is rounded down with a warning.
+#' @param q Quantile in (0, 1) used for screening and retention.
+#' @param m Maximum number of candidates evaluated per dimension. Defaults
+#'   to 1000.
+#' @param family `"gaussian"` (fitted with [stats::lm()]), `"binomial"`,
+#'   `"poisson"`, `"Gamma"`, or a family object (fitted with [stats::glm()]).
+#' @param eval_func Function that takes a fitted model and returns one
+#'   number, where lower is better. Defaults to [stats::AIC()].
+#' @param seed Seed set before the search; it controls the sampling of
+#'   candidates when the cap `m` binds.
+#' @param quantile_type Integer from 1 to 9 passed to [stats::quantile()].
+#'
+#' @return An object of class `"spider"`, a list with:
+#' \describe{
+#'   \item{id_screening}{Column indices of the screened predictors.}
+#'   \item{group}{Per dimension, an integer matrix of evaluated models;
+#'     each row holds sorted column indices.}
+#'   \item{selected_group}{Per dimension, the row indices of `group` that
+#'     were retained.}
+#'   \item{criteria}{Per dimension, criterion values aligned with the rows
+#'     of `group`.}
+#'   \item{thresholds}{Retention threshold for each dimension.}
+#'   \item{meta}{Settings and diagnostics: data, family, criterion label,
+#'     quantile, quantile type, candidate cap, capped dimensions, seed,
+#'     completed depth, stopping reason, warnings and errors.}
+#' }
+#'
+#' @seealso [spider_diversity()], [extract_models()]
+#'
+#' @examples
+#' X <- as.matrix(mtcars[, 2:8])
+#' result <- spider(mtcars$mpg, X, p_max = 3, q = 0.5, m = 100, seed = 123)
+#' print(result)
+#' head(extract_models(result))
+#'
+#' @export
 spider <- function(
     y,
     X,
@@ -5,12 +72,15 @@ spider <- function(
     q,
     m = NULL,
     family = "gaussian",
-    eval_func = AIC,
+    eval_func = stats::AIC,
     seed = 123,
     quantile_type = 1
 ) {
   warnings_list <- character()
   errors_list <- character()
+  criterion_label <- paste(deparse(substitute(eval_func)), collapse = "")
+  id_screening <- integer()
+  capped_dimensions <- integer()
   
   add_warning <- function(message) {
     warnings_list <<- c(warnings_list, message)
@@ -90,7 +160,7 @@ spider <- function(
   }
   
   # --- Data cleaning ---
-  complete <- complete.cases(y, X) &
+  complete <- stats::complete.cases(y, X) &
     is.finite(y) &
     apply(X, 1, function(x) all(is.finite(x)))
   
@@ -135,20 +205,20 @@ spider <- function(
     tryCatch(
       withCallingHandlers({
         if (identical(family, "gaussian")) {
-          fit <- lm(y ~ ., data = data)
+          fit <- stats::lm(y ~ ., data = data)
         } else {
           fam <- if (is.character(family)) {
             switch(
               family,
-              binomial = binomial(),
-              poisson = poisson(),
-              Gamma = Gamma(),
+              binomial = stats::binomial(),
+              poisson = stats::poisson(),
+              Gamma = stats::Gamma(),
               stop("Unsupported family")
             )
           } else {
             family
           }
-          fit <- glm(y ~ ., data = data, family = fam)
+          fit <- stats::glm(y ~ ., data = data, family = fam)
         }
         
         score <- eval_func(fit)
@@ -189,10 +259,11 @@ spider <- function(
       Y = y,
       X = X,
       Family = family,
-      Criterion_Label = deparse(substitute(eval_func)),
+      Criterion_Label = criterion_label,
       quantile = q,
       quantile_type = quantile_type,
       candidate_cap = m,
+      capped_dimensions = capped_dimensions,
       seed_rule = seed,
       completed_depth = completed_depth,
       stopping_reason = stopping_reason,
@@ -200,7 +271,7 @@ spider <- function(
       errors = errors_list
     )
     out <- list(
-      id_screening = if (length(group) >= 1L) as.vector(group[[1]]) else integer(),
+      id_screening = id_screening,
       group = group,
       selected_group = selected_group,
       criteria = criteria,
@@ -232,7 +303,7 @@ spider <- function(
   criteria[[1]] <- as.numeric(singleton_scores[valid_1])
   
   thresh_1 <- as.numeric(
-    quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
+    stats::quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
   )
   thresholds[1] <- thresh_1
   
@@ -241,13 +312,12 @@ spider <- function(
     retained_rows_1 <- which.min(criteria[[1]])
   }
   
-  sel_1 <- group_1[retained_rows_1, , drop = FALSE]
-  storage.mode(sel_1) <- "integer"
-  selected_group[[1]] <- sel_1
-  
-  # Keep the expansion pool from shrinking by retaining all valid singletons
-  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
-  expansion_pool <- as.integer(group_1[, 1L])
+  selected_group[[1]] <- as.integer(retained_rows_1)
+
+  # Screening: the retained singletons form a fixed expansion pool
+  id_screening <- sort(as.integer(group_1[retained_rows_1, 1L]))
+  parent_models <- as.list(id_screening)
+  expansion_pool <- id_screening
   
   d <- 2L
   
@@ -281,7 +351,7 @@ spider <- function(
     if (length(candidates_list) > m) {
       sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
       candidates_list <- candidates_list[sampled_idx]
-      stopping_reason <- paste0("Candidate cap m reached at dimension ", d)
+      capped_dimensions <- c(capped_dimensions, d)
     }
     
     dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
@@ -301,7 +371,7 @@ spider <- function(
     criteria[[d]] <- as.numeric(dim_scores)
     
     thresh_d <- as.numeric(
-      quantile(criteria[[d]], probs = q, type = quantile_type, names = FALSE)
+      stats::quantile(criteria[[d]], probs = q, type = quantile_type, names = FALSE)
     )
     thresholds[d] <- thresh_d
     
@@ -310,30 +380,17 @@ spider <- function(
       retained_rows_d <- which.min(criteria[[d]])
     }
     
-    sel_d <- cand_matrix[retained_rows_d, , drop = FALSE]
-    storage.mode(sel_d) <- "integer"
-    selected_group[[d]] <- sel_d
-    
-    parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
-    expansion_pool <- sort(unique(c(expansion_pool, unlist(parent_models))))
+    selected_group[[d]] <- as.integer(retained_rows_d)
+
+    parent_models <- lapply(retained_rows_d, function(r) as.integer(cand_matrix[r, ]))
     
     d <- d + 1L
-  }
-  
-  # Convert selected_group entries into matching row indices of group for each dimension
-  selected_group_indices <- vector("list", length(group))
-  for (idx in seq_along(group)) {
-    g_mat <- group[[idx]]
-    s_mat <- selected_group[[idx]]
-    g_keys <- apply(g_mat, 1L, paste, collapse = ",")
-    s_keys <- apply(s_mat, 1L, paste, collapse = ",")
-    selected_group_indices[[idx]] <- as.integer(match(s_keys, g_keys))
   }
   
   completed_depth <- length(group)
   dim_names <- paste0("dimension_", seq_len(completed_depth))
   names(group) <- dim_names
-  names(selected_group_indices) <- dim_names
+  names(selected_group) <- dim_names
   names(criteria) <- dim_names
   
   if (is.null(stopping_reason)) {
@@ -348,10 +405,11 @@ spider <- function(
     Y = y,
     X = X,
     Family = family,
-    Criterion_Label = deparse(substitute(eval_func)),
+    Criterion_Label = criterion_label,
     quantile = q,
     quantile_type = quantile_type,
     candidate_cap = m,
+    capped_dimensions = capped_dimensions,
     seed_rule = seed,
     completed_depth = completed_depth,
     stopping_reason = stopping_reason,
@@ -360,9 +418,9 @@ spider <- function(
   )
   
   spider <- list(
-    id_screening = as.vector(group[[1]]),
+    id_screening = id_screening,
     group = group,
-    selected_group = selected_group_indices,
+    selected_group = selected_group,
     criteria = criteria,
     thresholds = as.numeric(thresholds),
     meta = meta
@@ -372,7 +430,44 @@ spider <- function(
   spider
 }
 
-#Variant
+#' Diversity-SPIDER model search
+#'
+#' A variant of [spider()] that removes near-duplicate models before
+#' retention. At each dimension, the evaluated candidates are scanned in
+#' canonical order; a candidate is excluded when its Jaccard similarity to
+#' any candidate already kept is at least `in_jaccard`. The `q`-quantile
+#' threshold and retention are then applied to the kept candidates only, so
+#' the parents that are grown are less alike than in the baseline.
+#'
+#' With `in_jaccard = 1`, only identical predictor sets would be excluded,
+#' and since candidates are deduplicated the result matches [spider()].
+#' With `in_jaccard = 0`, every candidate after the first is excluded.
+#'
+#' Screening, candidate generation, the cap `m`, failed fits and stopping
+#' follow [spider()].
+#'
+#' @inheritParams spider
+#' @param in_jaccard Jaccard similarity tolerance in \[0, 1\].
+#'
+#' @return An object of class `"spider"` with the same elements as
+#'   [spider()], where `selected_group` indexes the rows of `group`, plus:
+#' \describe{
+#'   \item{excluded_group}{Per dimension, the models excluded as too
+#'     similar.}
+#'   \item{too_similar}{Per dimension, a logical vector aligned with the
+#'     rows of `group`, `TRUE` for excluded models.}
+#' }
+#' `meta$in_jaccard` stores the tolerance.
+#'
+#' @seealso [spider()]
+#'
+#' @examples
+#' X <- as.matrix(mtcars[, 2:8])
+#' result <- spider_diversity(mtcars$mpg, X, p_max = 3, q = 0.5,
+#'                            in_jaccard = 0.5, m = 100, seed = 123)
+#' print(result)
+#'
+#' @export
 spider_diversity <- function(
     y,
     X,
@@ -381,12 +476,15 @@ spider_diversity <- function(
     in_jaccard,
     m = NULL,
     family = "gaussian",
-    eval_func = AIC,
+    eval_func = stats::AIC,
     seed = 123,
     quantile_type = 1
 ) {
   warnings_list <- character()
   errors_list <- character()
+  criterion_label <- paste(deparse(substitute(eval_func)), collapse = "")
+  id_screening <- integer()
+  capped_dimensions <- integer()
   
   add_warning <- function(message) {
     warnings_list <<- c(warnings_list, message)
@@ -472,7 +570,7 @@ spider_diversity <- function(
   }
   
   # --- Data cleaning ---
-  complete <- complete.cases(y, X) &
+  complete <- stats::complete.cases(y, X) &
     is.finite(y) &
     apply(X, 1, function(x) all(is.finite(x)))
   
@@ -517,20 +615,20 @@ spider_diversity <- function(
     tryCatch(
       withCallingHandlers({
         if (identical(family, "gaussian")) {
-          fit <- lm(y ~ ., data = data)
+          fit <- stats::lm(y ~ ., data = data)
         } else {
           fam <- if (is.character(family)) {
             switch(
               family,
-              binomial = binomial(),
-              poisson = poisson(),
-              Gamma = Gamma(),
+              binomial = stats::binomial(),
+              poisson = stats::poisson(),
+              Gamma = stats::Gamma(),
               stop("Unsupported family")
             )
           } else {
             family
           }
-          fit <- glm(y ~ ., data = data, family = fam)
+          fit <- stats::glm(y ~ ., data = data, family = fam)
         }
         
         score <- eval_func(fit)
@@ -646,11 +744,12 @@ spider_diversity <- function(
       Y = y,
       X = X,
       Family = family,
-      Criterion_Label = deparse(substitute(eval_func)),
+      Criterion_Label = criterion_label,
       quantile = q,
       quantile_type = quantile_type,
       in_jaccard = in_jaccard,
       candidate_cap = m,
+      capped_dimensions = capped_dimensions,
       seed_rule = seed,
       completed_depth = completed_depth,
       stopping_reason = stopping_reason,
@@ -659,7 +758,7 @@ spider_diversity <- function(
     )
     
     out <- list(
-      id_screening = if (length(group) >= 1L) as.vector(group[[1]]) else integer(),
+      id_screening = id_screening,
       group = group,
       selected_group = selected_group_indices,
       excluded_group = excluded_group,
@@ -698,7 +797,7 @@ spider_diversity <- function(
   
   # Score selection on the Jaccard-selected groups
   thresh_1 <- as.numeric(
-    quantile(jac_kept_scores_1, probs = q, type = quantile_type, names = FALSE)
+    stats::quantile(jac_kept_scores_1, probs = q, type = quantile_type, names = FALSE)
   )
   thresholds[1] <- thresh_1
   
@@ -711,9 +810,10 @@ spider_diversity <- function(
   storage.mode(sel_1) <- "integer"
   selected_mats[[1]] <- sel_1
   
-  # Non-shrinking expansion pool across dimensions
-  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
-  expansion_pool <- as.integer(group_1[, 1L])
+  # Screening: the retained singletons form a fixed expansion pool
+  id_screening <- sort(as.integer(sel_1[, 1L]))
+  parent_models <- as.list(id_screening)
+  expansion_pool <- id_screening
   
   d <- 2L
   
@@ -747,7 +847,7 @@ spider_diversity <- function(
     if (length(candidates_list) > m) {
       sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
       candidates_list <- candidates_list[sampled_idx]
-      stopping_reason <- paste0("Candidate cap m reached at dimension ", d)
+      capped_dimensions <- c(capped_dimensions, d)
     }
     
     dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
@@ -776,7 +876,7 @@ spider_diversity <- function(
     
     # Score selection on the Jaccard-selected groups
     thresh_d <- as.numeric(
-      quantile(jac_kept_scores_d, probs = q, type = quantile_type, names = FALSE)
+      stats::quantile(jac_kept_scores_d, probs = q, type = quantile_type, names = FALSE)
     )
     thresholds[d] <- thresh_d
     
@@ -790,7 +890,6 @@ spider_diversity <- function(
     selected_mats[[d]] <- sel_d
     
     parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
-    expansion_pool <- sort(unique(c(expansion_pool, unlist(parent_models))))
     
     d <- d + 1L
   }
@@ -825,11 +924,12 @@ spider_diversity <- function(
     Y = y,
     X = X,
     Family = family,
-    Criterion_Label = deparse(substitute(eval_func)),
+    Criterion_Label = criterion_label,
     quantile = q,
     quantile_type = quantile_type,
     in_jaccard = in_jaccard,
     candidate_cap = m,
+    capped_dimensions = capped_dimensions,
     seed_rule = seed,
     completed_depth = completed_depth,
     stopping_reason = stopping_reason,
@@ -838,10 +938,11 @@ spider_diversity <- function(
   )
   
   spider <- list(
-    id_screening = as.vector(group[[1]]),
+    id_screening = id_screening,
     group = group,
     selected_group = selected_group_indices,
     excluded_group = excluded_group,
+    too_similar = too_similar,
     criteria = criteria,
     thresholds = as.numeric(thresholds),
     meta = meta
