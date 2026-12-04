@@ -57,7 +57,7 @@ extract_models(result)
 ## Package Components
 
 - `spider()`: Baseline SPIDER model-search algorithm.
-- `spider_rashomon()`: Rashomon-SPIDER variant.
+- `spider_diversity()`: Diversity-based SPIDER variant.
 - `print.spider()`: Displays a concise search overview.
 - `summary.spider()`: Summarizes model-search results.
 - `plot.spider()`: Visualizes model-search results.

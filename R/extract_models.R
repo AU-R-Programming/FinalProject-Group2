@@ -15,7 +15,7 @@
 #'   \item{model_key}{Canonical comma-separated predictor key.}
 #' }
 #'
-#'#' @examples
+#' @examples
 #' \dontrun{
 #' X <- as.matrix(mtcars[, 2:8])
 #' y <- mtcars$mpg

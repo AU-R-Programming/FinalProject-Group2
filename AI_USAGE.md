@@ -10,7 +10,7 @@ AI assistance was used to support project organization, software development, de
 
 | Group Member | AI System | Purpose | Conversation Link or Export |
 |---|---|---|---|
-| Emir Karabiber | OpenAI ChatGPT | Project organization, package engineering, implementation, testing, debugging, and documentation | To be added by Emir |
+| Emir Karabiber | OpenAI ChatGPT | Project organization, package engineering, implementation, testing, debugging, and documentation | [Emir OpenAI ChatGPT Export](https://chatgpt.com/share/6b1324a7-46c8-83e9-bbf2-85fe76b7f6c7)|
 | Conley Menifee | To be completed by Conley | Pending | Pending |
 | Dawson Miskelly | Claude Code (Anthropic); others to be completed by Dawson | Pending | [dawson_claude_code_chat.txt](dawson_claude_code_chat.txt) |
 
@@ -84,7 +84,7 @@ AI assistance included initial code generation, documentation drafts, testing st
 
 #### Conversation Links or Exports
 
-- Main SPIDER final project development conversation: [INSERT CONVERSATION LINK OR EXPORT REFERENCE]
+- Main SPIDER final project development conversation: [Emir OpenAI ChatGPT Export](https://chatgpt.com/share/6b1324a7-46c8-83e9-bbf2-85fe76b7f6c7)
 
 #### Package Methods and Model Extraction
 
