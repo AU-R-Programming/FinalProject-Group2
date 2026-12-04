@@ -1,0 +1,681 @@
+---
+title: "SPIDER: Sparse Regression Model Search and the Rashomon Effect"
+author: "Emir Karabiber, Conley Menifee, Dawson Miskelly"
+date: "`r Sys.Date()`"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{SPIDER: Sparse Regression Model Search and the Rashomon Effect}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 4.5
+)
+```
+
+```{r load-package, message = FALSE}
+library(spider)
+
+# Chunks that call spider() run only once the package exports it.
+has_spider <- exists("spider", mode = "function")
+```
+
+```{r spider-status, echo = FALSE, results = "asis"}
+if (!has_spider) {
+  cat(
+    "> **Draft status:** `spider()` is not yet exported by the package,",
+    "so every result that depends on the search is skipped in this build.",
+    "Data generation, data preparation, and helper code below run normally.\n"
+  )
+}
+```
+
+# 1. Repository and installation
+
+The package source is available at
+<https://github.com/AU-R-Programming/FinalProject-Group2>.
+
+```{r install, eval = FALSE}
+install.packages("remotes")
+remotes::install_github("AU-R-Programming/FinalProject-Group2")
+```
+
+The vignette also uses the suggested packages `knitr`, `rmarkdown`, and
+`ISLR2`.
+
+## Seeds used in this report
+
+Every stochastic step uses a fixed seed, stated here once:
+
+```{r seeds}
+SIM_SEED    <- 2026  # simulated data
+SPLIT_SEED  <- 2026  # College train/test split
+SPIDER_SEED <- 123   # candidate sampling inside spider()
+```
+
+# 2. Minimal baseline example
+
+```{r minimal-example, eval = has_spider}
+y_mt <- mtcars$mpg
+X_mt <- as.matrix(mtcars[, 2:8])
+
+fit_mt <- spider(
+  y = y_mt,
+  X = X_mt,
+  p_max = 3,
+  q = 0.5,
+  m = 100,
+  seed = SPIDER_SEED
+)
+
+print(fit_mt)
+summary(fit_mt)
+plot(fit_mt)
+head(extract_models(fit_mt))
+```
+
+# 3. Analysis helpers
+
+The simulation and the real-data analysis share the helpers below. They
+use only the public `spider` interface, mainly `extract_models()`, so they
+do not depend on how the search is implemented internally.
+
+```{r helpers}
+# Jaccard distance between two predictor sets: 1 - |A n B| / |A u B|.
+jaccard_distance <- function(a, b) {
+  u <- union(a, b)
+  if (length(u) == 0L) {
+    return(0)
+  }
+  1 - length(intersect(a, b)) / length(u)
+}
+
+# Matrix of pairwise Jaccard distances for a list of predictor sets.
+pairwise_jaccard <- function(sets, labels = NULL) {
+  k <- length(sets)
+  D <- matrix(0, k, k)
+  for (i in seq_len(k)) {
+    for (j in seq_len(k)) {
+      D[i, j] <- jaccard_distance(sets[[i]], sets[[j]])
+    }
+  }
+  if (!is.null(labels)) {
+    dimnames(D) <- list(labels, labels)
+  }
+  D
+}
+
+# Average pairwise Jaccard distance (NA when fewer than two sets).
+mean_pairwise_jaccard <- function(sets) {
+  if (length(sets) < 2L) {
+    return(NA_real_)
+  }
+  D <- pairwise_jaccard(sets)
+  mean(D[upper.tri(D)])
+}
+
+# Global AIC-based Rashomon set: every evaluated model, of any dimension,
+# whose criterion lies within `delta` of the best evaluated criterion.
+rashomon_set <- function(fit, delta) {
+  models <- extract_models(fit)
+  models <- models[is.finite(models$criterion), , drop = FALSE]
+  best <- min(models$criterion)
+  out <- models[models$criterion <= best + delta, , drop = FALSE]
+  out$delta_aic <- out$criterion - best
+  out <- out[order(out$criterion), , drop = FALSE]
+  rownames(out) <- NULL
+  out
+}
+
+# Human-readable model label from predictor positions.
+model_label <- function(predictors, predictor_names) {
+  paste(predictor_names[predictors], collapse = " + ")
+}
+
+# Refit one model on the full training set and return its test RMSE.
+refit_test_rmse <- function(predictors, X_train, y_train, X_test, y_test) {
+  train_df <- data.frame(
+    y = y_train,
+    X_train[, predictors, drop = FALSE],
+    check.names = FALSE
+  )
+  test_df <- as.data.frame(X_test[, predictors, drop = FALSE])
+  fit <- stats::lm(y ~ ., data = train_df)
+  pred <- stats::predict(fit, newdata = test_df)
+  sqrt(mean((y_test - pred)^2))
+}
+
+# How often each predictor appears across a list of predictor sets.
+predictor_frequency <- function(sets, predictor_names) {
+  counts <- tabulate(unlist(sets), nbins = length(predictor_names))
+  out <- data.frame(
+    predictor = predictor_names,
+    models = counts,
+    share = counts / length(sets)
+  )
+  out <- out[order(-out$models, out$predictor), , drop = FALSE]
+  rownames(out) <- NULL
+  out
+}
+
+# Block-level recovery: for each model, how many signal blocks it touches
+# and how many pure-noise predictors it contains.
+block_recovery <- function(sets, blocks, noise) {
+  data.frame(
+    blocks_covered = vapply(
+      sets,
+      function(s) sum(vapply(blocks, function(b) any(s %in% b), logical(1))),
+      numeric(1)
+    ),
+    noise_predictors = vapply(sets, function(s) sum(s %in% noise), numeric(1))
+  )
+}
+
+# One-row summary of a SPIDER run for the comparison tables.
+summarise_run <- function(fit, q, m, seconds, delta) {
+  s <- summary(fit)
+  R <- rashomon_set(fit, delta)
+  size_dist <- paste0(s$dimension, ":", s$retained, collapse = "  ")
+  data.frame(
+    q = q,
+    m = m,
+    seconds = round(seconds, 2),
+    evaluated = sum(s$evaluated),
+    retained = sum(s$retained),
+    best_aic = round(min(s$best_criterion, na.rm = TRUE), 2),
+    retained_by_size = size_dist,
+    rashomon_models = nrow(R),
+    rashomon_jaccard = round(mean_pairwise_jaccard(R$predictors), 3)
+  )
+}
+```
+
+# 4. Simulation study
+
+## 4.1 Data-generating mechanism
+
+The response is driven by three independent latent signals
+$Z_1, Z_2, Z_3 \sim N(0, 1)$:
+
+$$
+y = 3 Z_1 - 2 Z_2 + 1.5 Z_3 + \varepsilon, \qquad \varepsilon \sim N(0, 2^2).
+$$
+
+The latent signals are never observed. Each one is instead measured by a
+block of four noisy proxies, $X_{bj} = Z_b + \eta_{bj}$ with
+$\eta_{bj} \sim N(0, 0.4^2)$. Within a block, the population correlation is
+$1 / (1 + 0.16) \approx 0.86$, and proxies in different blocks are
+independent. Six additional pure-noise predictors $N_1, \dots, N_6 \sim N(0,1)$
+are unrelated to $y$. This gives $n = 300$ observations and 18 observed
+predictors.
+
+Because every proxy in a block carries the same signal, many different
+predictor subsets can approximate the true regression function equally
+well. This is the situation in which a Rashomon set of near-equivalent
+models should appear.
+
+```{r simulate}
+simulate_spider_data <- function(n = 300,
+                                 block_size = 4,
+                                 n_noise = 6,
+                                 proxy_sd = 0.4,
+                                 beta = c(3, -2, 1.5),
+                                 noise_sd = 2,
+                                 seed = SIM_SEED) {
+  set.seed(seed)
+  n_blocks <- length(beta)
+
+  Z <- matrix(stats::rnorm(n * n_blocks), n, n_blocks)
+
+  X_signal <- do.call(
+    cbind,
+    lapply(seq_len(n_blocks), function(b) {
+      Z[, b] + matrix(stats::rnorm(n * block_size, sd = proxy_sd), n, block_size)
+    })
+  )
+  X_noise <- matrix(stats::rnorm(n * n_noise), n, n_noise)
+
+  X <- cbind(X_signal, X_noise)
+  colnames(X) <- c(
+    paste0("B", rep(seq_len(n_blocks), each = block_size), "_",
+           rep(seq_len(block_size), n_blocks)),
+    paste0("N", seq_len(n_noise))
+  )
+
+  y <- drop(Z %*% beta) + stats::rnorm(n, sd = noise_sd)
+
+  blocks <- lapply(seq_len(n_blocks), function(b) {
+    ((b - 1) * block_size + 1):(b * block_size)
+  })
+  names(blocks) <- paste0("Block ", seq_len(n_blocks))
+
+  list(
+    y = y,
+    X = X,
+    Z = Z,
+    blocks = blocks,
+    noise = n_blocks * block_size + seq_len(n_noise)
+  )
+}
+
+sim <- simulate_spider_data()
+dim(sim$X)
+```
+
+## 4.2 Interchangeable predictor blocks
+
+| Block | Latent signal | Observed predictors | True coefficient |
+|---|---|---|---|
+| 1 | $Z_1$ | `B1_1`–`B1_4` | 3 |
+| 2 | $Z_2$ | `B2_1`–`B2_4` | −2 |
+| 3 | $Z_3$ | `B3_1`–`B3_4` | 1.5 |
+| Noise | none | `N1`–`N6` | 0 |
+
+The empirical correlations confirm the block structure: correlations are
+high within a block and close to zero between blocks.
+
+```{r block-correlation}
+groups <- c(sim$blocks, list(Noise = sim$noise))
+R_sim <- stats::cor(sim$X)
+
+block_cor <- outer(
+  seq_along(groups), seq_along(groups),
+  Vectorize(function(i, j) {
+    sub <- R_sim[groups[[i]], groups[[j]]]
+    if (i == j) mean(sub[upper.tri(sub)]) else mean(sub)
+  })
+)
+dimnames(block_cor) <- list(names(groups), names(groups))
+knitr::kable(round(block_cor, 2),
+             caption = "Mean correlation within (diagonal) and between groups.")
+```
+
+```{r block-heatmap, fig.height = 5.5}
+p <- ncol(sim$X)
+graphics::image(
+  1:p, 1:p, R_sim[, p:1],
+  col = grDevices::hcl.colors(50, "Blue-Red 3", rev = TRUE),
+  zlim = c(-1, 1), axes = FALSE, xlab = "", ylab = "",
+  main = "Correlation of simulated predictors"
+)
+graphics::axis(1, 1:p, colnames(sim$X), las = 2, cex.axis = 0.7)
+graphics::axis(2, 1:p, rev(colnames(sim$X)), las = 1, cex.axis = 0.7)
+```
+
+## 4.3 SPIDER under three exploration settings
+
+The three settings below were fixed before running the search and range
+from narrow to broad exploration. `p_max = 5` allows the search to go
+beyond the three true blocks. The Rashomon tolerance is
+$\Delta\text{AIC} = 2$, also fixed in advance.
+
+```{r sim-settings}
+SIM_P_MAX <- 5
+DELTA_AIC <- 2
+
+sim_settings <- data.frame(
+  setting = c("narrow", "medium", "broad"),
+  q = c(0.3, 0.5, 0.8),
+  m = c(25, 100, 500)
+)
+knitr::kable(sim_settings)
+```
+
+```{r sim-runs, eval = has_spider}
+sim_fits <- vector("list", nrow(sim_settings))
+sim_times <- numeric(nrow(sim_settings))
+
+for (k in seq_len(nrow(sim_settings))) {
+  timing <- system.time(
+    sim_fits[[k]] <- spider(
+      y = sim$y,
+      X = sim$X,
+      p_max = SIM_P_MAX,
+      q = sim_settings$q[k],
+      m = sim_settings$m[k],
+      seed = SPIDER_SEED
+    )
+  )
+  sim_times[k] <- timing[["elapsed"]]
+}
+names(sim_fits) <- sim_settings$setting
+
+sim_summary <- do.call(rbind, lapply(seq_along(sim_fits), function(k) {
+  summarise_run(sim_fits[[k]], sim_settings$q[k], sim_settings$m[k],
+                sim_times[k], DELTA_AIC)
+}))
+sim_summary <- cbind(setting = sim_settings$setting, sim_summary)
+
+knitr::kable(
+  sim_summary,
+  caption = paste0("Computation, search size, best AIC, retained models by ",
+                   "size (dimension:count), and Rashomon diversity ",
+                   "(mean pairwise Jaccard distance, Delta AIC = ",
+                   DELTA_AIC, ").")
+)
+```
+
+```{r sim-by-dimension, eval = has_spider}
+for (k in seq_along(sim_fits)) {
+  cat("\nSetting:", names(sim_fits)[k], "\n")
+  print(summary(sim_fits[[k]]))
+}
+```
+
+```{r sim-criterion-plot, eval = has_spider, fig.height = 4}
+op <- graphics::par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
+for (k in seq_along(sim_fits)) {
+  em <- extract_models(sim_fits[[k]])
+  graphics::boxplot(criterion ~ dimension, data = em,
+                    main = names(sim_fits)[k],
+                    xlab = "Model dimension", ylab = "AIC",
+                    col = "grey90", outline = FALSE)
+  graphics::points(jitter(em$dimension, 0.6), em$criterion,
+                   pch = 16, cex = 0.5,
+                   col = ifelse(em$selected, "darkorange", "steelblue"))
+}
+graphics::par(op)
+```
+
+## 4.4 Rashomon set and recovery of the signal blocks
+
+We do not expect SPIDER to find one particular "true" subset, because any
+proxy in a block is an acceptable stand-in for its latent signal. Recovery
+is therefore measured per block: a model recovers a block if it contains
+**at least one** predictor from that block. We also count how many
+pure-noise predictors each Rashomon model includes.
+
+```{r sim-recovery, eval = has_spider}
+sim_recovery <- do.call(rbind, lapply(seq_along(sim_fits), function(k) {
+  R <- rashomon_set(sim_fits[[k]], DELTA_AIC)
+  rec <- block_recovery(R$predictors, sim$blocks, sim$noise)
+  data.frame(
+    setting = names(sim_fits)[k],
+    rashomon_models = nrow(R),
+    all_three_blocks = mean(rec$blocks_covered == 3),
+    mean_blocks_covered = round(mean(rec$blocks_covered), 2),
+    any_noise = mean(rec$noise_predictors > 0),
+    distinct_models_full_recovery = sum(rec$blocks_covered == 3)
+  )
+}))
+
+knitr::kable(
+  sim_recovery,
+  digits = 2,
+  caption = "Block-level recovery within each Rashomon set."
+)
+```
+
+```{r sim-rashomon-models, eval = has_spider}
+R_broad <- rashomon_set(sim_fits[["broad"]], DELTA_AIC)
+R_broad$model <- vapply(R_broad$predictors, model_label, character(1),
+                        predictor_names = colnames(sim$X))
+knitr::kable(
+  R_broad[, c("dimension", "model", "criterion", "delta_aic")],
+  digits = 2,
+  caption = "Rashomon set from the broad setting."
+)
+```
+
+## 4.5 Narrow versus broad exploration
+
+> **TODO (Dawson):** interpret the tables above once `spider()` is fixed.
+> Points to cover: how the number of evaluated and retained models grows
+> from narrow to broad; whether the best AIC improves or stays the same;
+> whether the Rashomon set becomes larger and more diverse (Jaccard);
+> whether the narrow setting misses a block because screening with a small
+> `q` drops weaker proxies (Block 3 has the smallest coefficient); and
+> whether broad settings let more noise predictors into the Rashomon set.
+
+# 5. Real-data analysis: College tuition
+
+## 5.1 Data preparation
+
+We use `ISLR2::College` (777 U.S. colleges, 1995) with out-of-state tuition
+(`Outstate`) as the response.
+
+- **Factors.** The only factor, `Private` (`No`/`Yes`), is converted to a
+  0/1 indicator `PrivateYes`. All other columns are already numeric.
+- **Missing values.** The data contain no missing values; this is checked
+  below. If any were present, `spider()` would drop incomplete rows and
+  record a warning.
+- **Row names.** College names are identifiers, not predictors, and are
+  not used.
+
+```{r college-prep}
+data("College", package = "ISLR2")
+
+stopifnot(!anyNA(College))
+
+y_col <- College$Outstate
+X_col <- as.matrix(cbind(
+  PrivateYes = as.numeric(College$Private == "Yes"),
+  College[, setdiff(names(College), c("Private", "Outstate"))]
+))
+rownames(X_col) <- NULL
+
+dim(X_col)
+colnames(X_col)
+```
+
+## 5.2 Reproducible train/test split
+
+70% of colleges are used for training and 30% are held out. The test set
+is used **only** for the final RMSE comparison in Section 5.5. It is never
+used for screening, retention, the Rashomon threshold, or choosing any
+setting.
+
+```{r college-split}
+set.seed(SPLIT_SEED)
+train_id <- sample(seq_len(nrow(X_col)), size = round(0.7 * nrow(X_col)))
+
+X_train <- X_col[train_id, , drop = FALSE]
+y_train <- y_col[train_id]
+X_test  <- X_col[-train_id, , drop = FALSE]
+y_test  <- y_col[-train_id]
+
+c(train = length(y_train), test = length(y_test))
+```
+
+## 5.3 SPIDER on the training data
+
+Settings were fixed in advance: models of up to 8 predictors, screening
+and retention at the 0.5 quantile, and at most 300 candidates per
+dimension.
+
+```{r college-spider, eval = has_spider}
+COL_P_MAX <- 8
+COL_Q     <- 0.5
+COL_M     <- 300
+
+col_time <- system.time(
+  fit_col <- spider(
+    y = y_train,
+    X = X_train,
+    p_max = COL_P_MAX,
+    q = COL_Q,
+    m = COL_M,
+    seed = SPIDER_SEED
+  )
+)[["elapsed"]]
+
+fit_col
+cat("Elapsed seconds:", round(col_time, 2), "\n")
+cat("Screened predictors:",
+    paste(colnames(X_train)[fit_col$id_screening], collapse = ", "), "\n")
+```
+
+**Evaluated and retained models by dimension.**
+
+```{r college-by-dimension, eval = has_spider}
+knitr::kable(summary(fit_col), digits = 1,
+             caption = "Evaluated and retained models by dimension (training data).")
+```
+
+**Figure 1: model dimension against criterion value.**
+
+```{r college-criterion-plot, eval = has_spider}
+em_col <- extract_models(fit_col)
+graphics::boxplot(criterion ~ dimension, data = em_col,
+                  xlab = "Model dimension", ylab = "AIC (training)",
+                  main = "AIC by model dimension, College training data",
+                  col = "grey90", outline = FALSE)
+graphics::points(jitter(em_col$dimension, 0.6), em_col$criterion,
+                 pch = 16, cex = 0.6,
+                 col = ifelse(em_col$selected, "darkorange", "steelblue"))
+graphics::legend("topright", c("Retained", "Not retained"),
+                 col = c("darkorange", "steelblue"), pch = 16, bty = "n")
+```
+
+## 5.4 Final AIC-based Rashomon set
+
+The final Rashomon set contains every evaluated model, of any dimension,
+whose training AIC is within $\Delta\text{AIC} = 2$ of the best evaluated
+model. This is a single global filter applied after the search. It is
+separate from the dimension-specific quantile retention SPIDER uses while
+the search grows.
+
+```{r college-rashomon, eval = has_spider}
+R_col <- rashomon_set(fit_col, DELTA_AIC)
+R_col$model <- vapply(R_col$predictors, model_label, character(1),
+                      predictor_names = colnames(X_train))
+
+knitr::kable(
+  R_col[, c("dimension", "model", "criterion", "delta_aic")],
+  digits = 2,
+  caption = "Final Rashomon set (training AIC within 2 of the best)."
+)
+```
+
+## 5.5 Test performance of the final models
+
+Each Rashomon model is refit by least squares on the complete training set
+and evaluated once on the held-out test set.
+
+```{r college-rmse, eval = has_spider}
+R_col$test_rmse <- vapply(
+  R_col$predictors, refit_test_rmse, numeric(1),
+  X_train = X_train, y_train = y_train,
+  X_test = X_test, y_test = y_test
+)
+
+knitr::kable(
+  R_col[, c("dimension", "model", "delta_aic", "test_rmse")],
+  digits = 1,
+  caption = "Test RMSE of every final Rashomon model."
+)
+```
+
+**Figure 2: test performance of the final models.**
+
+```{r college-rmse-plot, eval = has_spider, fig.height = 5}
+ord <- order(R_col$test_rmse)
+graphics::dotchart(
+  R_col$test_rmse[ord],
+  labels = paste0("M", ord, " (", R_col$dimension[ord], " vars)"),
+  xlab = "Test RMSE (USD)",
+  main = "Test RMSE of final Rashomon models",
+  pch = 16, col = "steelblue"
+)
+graphics::abline(v = min(R_col$test_rmse), lty = 2, col = "grey50")
+```
+
+## 5.6 Model composition
+
+**Figure 3: predictor inclusion across the Rashomon set.**
+
+```{r college-frequency, eval = has_spider, fig.height = 5}
+freq_col <- predictor_frequency(R_col$predictors, colnames(X_train))
+knitr::kable(freq_col, digits = 2,
+             caption = "Predictor frequency in the final Rashomon set.")
+
+freq_plot <- freq_col[freq_col$models > 0, ]
+op <- graphics::par(mar = c(4, 8, 3, 1))
+graphics::barplot(rev(freq_plot$share), names.arg = rev(freq_plot$predictor),
+                  horiz = TRUE, las = 1, xlim = c(0, 1),
+                  col = "steelblue", xlab = "Share of Rashomon models",
+                  main = "Predictor inclusion in the Rashomon set")
+graphics::par(op)
+```
+
+**Pairwise Jaccard distances between final models.**
+
+```{r college-jaccard, eval = has_spider}
+D_col <- pairwise_jaccard(R_col$predictors,
+                          labels = paste0("M", seq_len(nrow(R_col))))
+knitr::kable(round(D_col, 2),
+             caption = "Pairwise Jaccard distance (0 = identical predictor sets).")
+
+if (nrow(R_col) > 1) {
+  cat("Mean pairwise Jaccard distance:",
+      round(mean(D_col[upper.tri(D_col)]), 3), "\n")
+}
+```
+
+## 5.7 What the results do and do not establish
+
+> **TODO (Dawson):** write after the results exist. Points to cover: how
+> many structurally different models sit within 2 AIC units; whether their
+> test RMSEs are practically indistinguishable (compare the spread to the
+> size of the RMSE); which predictors are core (in nearly every model) and
+> which are interchangeable (e.g. `Apps`/`Accept`/`Enroll`,
+> `Top10perc`/`Top25perc`, `PhD`/`Terminal`). Caveats: the set depends on
+> the SPIDER settings and on one train/test split; AIC-near-equivalence on
+> training data is not the same as equal test error; observational data
+> support no causal reading of the coefficients; and the search is not
+> exhaustive, so the Rashomon set is a lower bound on the true one.
+
+# 6. SPIDER variant comparison
+
+> **TODO (Conley / Emir):** variant description, new arguments, return
+> information, tests, and a comparison with the baseline under an equal
+> computational budget.
+
+# 7. Bug report
+
+```{r bug-report, child = "sections/bug_report.Rmd"}
+```
+
+# 8. Limitations
+
+- **Gaussian only.** Only Gaussian linear regression is supported and
+  tested; other families are not validated.
+- **Greedy and incomplete search.** SPIDER explores a structured subset of
+  all models. Good subsets whose smaller parents were screened out or not
+  retained can never be reached, so every Rashomon set reported here is a
+  lower bound.
+- **Sensitivity to settings.** Results depend on `q`, `m`, `p_max`, and,
+  when the cap binds, on the sampling seed.
+- **AIC as the only criterion.** AIC measures in-sample fit with a
+  complexity penalty. It does not guarantee out-of-sample performance, and
+  the $\Delta\text{AIC}$ tolerance is a convention, not a statistical test.
+- **Single split and single simulation design.** The College results come
+  from one train/test split, and the simulation uses one data-generating
+  mechanism. Neither was repeated.
+- **No causal interpretation.** Different models fitting equally well does
+  not identify which predictors matter causally.
+
+# 9. Division of labor
+
+| Member | Contribution |
+|---|---|
+| Conley Menifee | Baseline `spider()` algorithm, SPIDER variant, technical design (`DESIGN.md`) |
+| Emir Karabiber | Package structure, S3 methods and `extract_models()`, documentation, automated tests, bug-report investigation |
+| Dawson Miskelly | Simulation study, College real-data analysis, analysis helpers, final report assembly |
+
+# 10. Reproducibility
+
+Seeds are set in Section 1. No absolute file paths are used, and all data
+are either simulated or come from the `ISLR2` package.
+
+```{r session-info}
+sessionInfo()
+```

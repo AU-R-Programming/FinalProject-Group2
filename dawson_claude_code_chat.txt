@@ -1,0 +1,954 @@
+read through this and my most recent downloads and analyze what needs to be done
+I'll start by looking at the project, the untracked vignette, and your Downloads folder.
+
+Bash List project files and recent downloads
+IN
+ls -la && git ls-files && echo ---- && ls -lt ~/Downloads | head -15
+
+OUT
+stty: stdin isn't a terminal
+total 104
+drwxr-xr-x@ 17 dawsonmiskelly  staff   544 Dec  3 15:45 .
+drwxr-x---+ 88 dawsonmiskelly  staff  2816 Dec  3 15:51 ..
+-rw-r--r--@  1 dawsonmiskelly  staff   158 Dec  3 15:45 .Rbuildignore
+drwxr-xr-x@ 12 dawsonmiskelly  staff   384 Dec  3 15:51 .git
+-rw-r--r--@  1 dawsonmiskelly  staff   299 Dec  3 15:45 .gitignore
+-rw-r--r--@  1 dawsonmiskelly  staff  6356 Dec  3 15:45 AI_USAGE.md
+-rw-r--r--@  1 dawsonmiskelly  staff   947 Dec  3 15:45 DESCRIPTION
+-rw-r--r--@  1 dawsonmiskelly  staff    57 Dec  3 15:45 LICENSE
+-rw-r--r--@  1 dawsonmiskelly  staff  1086 Dec  3 15:45 LICENSE.md
+-rw-r--r--@  1 dawsonmiskelly  staff   139 Dec  3 15:45 NAMESPACE
+drwxr-xr-x@  4 dawsonmiskelly  staff   128 Dec  3 15:45 R
+-rw-r--r--@  1 dawsonmiskelly  staff  2487 Dec  3 15:45 README.md
+-rw-r--r--@  1 dawsonmiskelly  staff  8338 Dec  3 15:45 SPIDER_source.R
+drwxr-xr-x@  6 dawsonmiskelly  staff   192 Dec  3 15:45 man
+-rw-r--r--@  1 dawsonmiskelly  staff   292 Dec  3 15:45 spider.Rproj
+drwxr-xr-x@  4 dawsonmiskelly  staff   128 Dec  3 15:45 tests
+drwxr-xr-x@  4 dawsonmiskelly  staff   128 Dec  3 15:47 vignettes
+.Rbuildignore
+.gitignore
+AI_USAGE.md
+DESCRIPTION
+LICENSE
+LICENSE.md
+NAMESPACE
+R/extract_models.R
+R/spider_methods.R
+README.md
+SPIDER_source.R
+man/extract_models.Rd
+man/plot.spider.Rd
+man/print.spider.Rd
+man/summary.spider.Rd
+spider.Rproj
+tests/testthat.R
+tests/testthat/test-baseline.R
+tests/testthat/test-edge-cases.R
+tests/testthat/test-invariants.R
+tests/testthat/test-methods.R
+tests/testthat/test-variant.R
+vignettes/sections/bug_report.Rmd
+----
+total 13424136
+-rw-r--r--@   1 dawsonmiskelly  staff     1307748 Dec  3 15:34 Final_Project_2026.html
+-rw-r--r--@   1 dawsonmiskelly  staff     1178682 Dec  1 11:36 FinalProject_PCA_LDA.ipynb
+-rw-r--r--@   1 dawsonmiskelly  staff        2030 Dec  1 11:36 pca_lda_test_predictions.csv
+-rw-r--r--@   1 dawsonmiskelly  staff    82654498 Nov 24 11:32 ABIDEI_Final_Project.mat
+-rw-r--r--@   1 dawsonmiskelly  staff        9811 Nov 24 11:32 ABIDEI_three_sites_behavior.csv
+-rw-r--r--@   1 dawsonmiskelly  staff     3507779 Nov 24 11:29 FinalProjectEdaBen.ipynb
+-rw-r--r--@   1 dawsonmiskelly  staff        6699 Nov 24 11:27 ABIDE_Initial_Test_Predictions_Template.xlsx
+-rw-r--r--@   1 dawsonmiskelly  staff       30563 Nov 24 11:26 Final_Project_Instructions.docx
+-rw-r--r--@   1 dawsonmiskelly  staff     2408479 Nov 20 14:42 Stat5600Hw2.pdf
+-rw-r--r--@   1 dawsonmiskelly  staff      115402 Nov 20 14:08 STAT5600_6600_Homework2.pdf
+-rw-r--r--@   1 dawsonmiskelly  staff       23417 Nov 19 11:59 Exam2_Cheat_Sheet.html
+-rw-r--r--@   1 dawsonmiskelly  staff      285432 Nov 19 11:59 Exam2_Cheat_Sheet.pdf
+-rw-r--r--@   1 dawsonmiskelly  staff      181274 Nov 19 11:52 Exam2_Review_Slides.pdf
+-rw-r--r--@   1 dawsonmiskelly  staff      169207 Nov 19 11:52 Exam2_review_solutions.pdf
+The newest download, Final_Project_2026.html, looks like the assignment for this repo. I'll extract its text and read the vignette and package files.
+
+Bash Extract text from assignment HTML
+IN
+mkdir -p /private/tmp/claude-502/s/726330541049/scratchpad/dl && cd /private/tmp/claude-502/s/726330541049/scratchpad && cp ~/Downloads/Final_Project_2026.html dl/ && python3 -I -c "
+import html,re,sys
+s=open(sys.argv[1],encoding='utf-8',errors='ignore').read()
+s=re.sub(r'(?is)<(script|style)[^>]*>.*?</\1>','',s)
+s=re.sub(r'(?s)<[^>]+>','\n',s)
+s=html.unescape(s)
+s=re.sub(r'\n\s*\n+','\n',s)
+print(s)
+" dl/Final_Project_2026.html > fp.txt; wc -l fp.txt
+
+OUT
+stty: stdin isn't a terminal
+     462 fp.txt
+Shell cwd was reset to /Users/dawsonmiskelly/FinalProject-Group2
+Read final_project.Rmd
+Read SPIDER_source.R
+https://github.com/AU-R-Programming/FinalProject-Group2.git
+Thanks for the repo link. I'll pull the latest remote state and read the assignment and the remaining package files.
+
+Bash Fetch remote and compare branches
+IN
+git remote -v && git fetch origin 2>&1 | tail -3; git status -sb | head -3; git log --oneline HEAD..origin/main; git branch -r
+
+OUT
+stty: stdin isn't a terminal
+origin	https://github.com/AU-R-Programming/FinalProject-Group2.git (fetch)
+origin	https://github.com/AU-R-Programming/FinalProject-Group2.git (push)
+## main...origin/main
+?? vignettes/final_project.Rmd
+  origin/HEAD -> origin/main
+  origin/main
+Read fp.txt
+Bash Show package metadata, R code, and docs
+IN
+for f in DESCRIPTION NAMESPACE README.md R/*.R vignettes/sections/bug_report.Rmd .Rbuildignore AI_USAGE.md; do echo "=== $f"; cat "$f"; done; ls tests/testthat; wc -l tests/testthat/*
+
+OUT
+stty: stdin isn't a terminal
+=== DESCRIPTION
+Package: spider
+Type: Package
+Title: Sparse Regression Model Search Using the SPIDER Algorithm
+Version: 0.1.0
+Authors@R: c(
+    person("Emir", "Karabiber",
+           email = "emk0097@auburn.edu",
+           role = c("aut", "cre")),
+    person("Conley", "Menifee",
+           role = "aut"),
+    person("Dawson", "Miskelly",
+           role = "aut"))
+Description: Implements the SPIDER model-search algorithm for
+    constructing and evaluating sparse regression models.
+    The package provides predictor screening, candidate model
+    generation, model evaluation, reproducible sampling,
+    model extraction, visualization, and tools for investigating
+    the Rashomon effect.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.1.0)
+Imports:
+    stats,
+    graphics
+Suggests:
+    testthat (>= 3.0.0),
+    knitr,
+    rmarkdown,
+    ISLR2,
+    remotes
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.1
+=== NAMESPACE
+# Generated by roxygen2: do not edit by hand
+
+S3method(plot,spider)
+S3method(print,spider)
+S3method(summary,spider)
+export(extract_models)
+=== README.md
+# SPIDER – FinalProject-Group2
+
+## Project Overview
+
+This repository contains the development of `spider`, an R package implementing the SPIDER model-search algorithm for sparse regression models.
+
+The algorithm screens predictors, constructs candidate models, evaluates model performance, and retains competitive models at each dimension. The package also investigates the Rashomon effect, where structurally different regression models can achieve similar performance.
+
+This project is developed as part of the R Programming for Data Science course at Auburn University.
+
+## Group Members
+
+| Member | Responsibility |
+|---|---|
+| Conley | Baseline algorithm, SPIDER variant and technical design |
+| Emir | Package engineering, documentation, methods and testing |
+| Dawson | Simulation, real-data analysis and final report |
+
+## Installation
+
+Once development is complete and the repository is publicly available, the package can be installed using:
+
+```r
+install.packages("remotes")
+
+remotes::install_github(
+  "AU-R-Programming/FinalProject-Group2"
+)
+```
+
+## Planned Usage
+
+The following example illustrates the intended package interface. It will be verified against the completed implementation before submission.
+
+```r
+library(spider)
+
+y <- mtcars$mpg
+X <- as.matrix(mtcars[, 2:8])
+
+result <- spider(
+  y = y,
+  X = X,
+  p_max = 3,
+  q = 0.5,
+  m = 100,
+  seed = 123
+)
+
+print(result)
+summary(result)
+plot(result)
+
+extract_models(result)
+```
+
+## Package Components
+
+- `spider()`: Baseline SPIDER model-search algorithm.
+- `spider_rashomon()`: Rashomon-SPIDER variant.
+- `print.spider()`: Displays a concise search overview.
+- `summary.spider()`: Summarizes model-search results.
+- `plot.spider()`: Visualizes model-search results.
+- `extract_models()`: Converts model-search results into a tidy table.
+
+## Repository Structure
+
+- `R/`: Package functions and algorithm implementation.
+- `man/`: Generated function documentation.
+- `tests/`: Automated tests and invariant verification.
+- `vignettes/`: Simulation, real-data analysis and final report.
+- `DESCRIPTION`: Package metadata and dependencies.
+- `NAMESPACE`: Package exports and method registrations.
+- `DESIGN.md`: Algorithm design and implementation decisions.
+- `AI_USAGE.md`: AI assistance, attribution and validation.
+
+## Project Status
+
+The package is currently under development. Functionality, documentation, examples and statistical analyses will be verified before the final submission.
+
+## License
+
+MIT License.=== R/extract_models.R
+
+#' Extract evaluated models from a SPIDER object
+#'
+#' Converts a SPIDER model search into a tidy data frame
+#' containing one row per evaluated candidate model.
+#'
+#' @param x An object of class "spider".
+#'
+#' @return A data frame with the following columns:
+#' \describe{
+#'   \item{dimension}{Number of predictors in the model.}
+#'   \item{predictors}{List-column of integer predictor positions.}
+#'   \item{criterion}{Model evaluation criterion.}
+#'   \item{selected}{Whether the model was retained.}
+#'   \item{model_key}{Canonical comma-separated predictor key.}
+#' }
+#'
+#' @export
+extract_models <- function(x) {
+
+  if (!inherits(x, "spider")) {
+    stop("x must be an object of class 'spider'.")
+  }
+
+  results <- data.frame(
+    dimension = integer(0),
+    predictors = I(list()),
+    criterion = numeric(0),
+    selected = logical(0),
+    model_key = character(0)
+  )
+
+  for (d in seq_along(x$group)) {
+
+    models <- x$group[[d]]
+    scores <- x$criteria[[d]]
+    retained <- x$selected_group[[d]]
+
+    if (!is.matrix(models) || ncol(models) != d) {
+      stop("Invalid candidate-model matrix at dimension ", d, ".")
+    }
+
+    if (length(scores) != nrow(models)) {
+      stop("Criteria and model rows are not aligned at dimension ", d, ".")
+    }
+
+    if (nrow(models) == 0L) {
+      next
+    }
+
+    predictor_sets <- lapply(
+      seq_len(nrow(models)),
+      function(i) {
+        sort(as.integer(models[i, ]))
+      }
+    )
+
+    model_keys <- vapply(
+      predictor_sets,
+      function(predictors) {
+        paste(predictors, collapse = ",")
+      },
+      character(1)
+    )
+
+    dimension_results <- data.frame(
+      dimension = rep.int(d, nrow(models)),
+      predictors = I(predictor_sets),
+      criterion = as.numeric(scores),
+      selected = seq_len(nrow(models)) %in% retained,
+      model_key = model_keys,
+      stringsAsFactors = FALSE
+    )
+
+    results <- rbind(results, dimension_results)
+  }
+
+  rownames(results) <- NULL
+
+  results
+}
+=== R/spider_methods.R
+
+#' Print a SPIDER model search
+#'
+#' Displays a concise overview of a fitted SPIDER object.
+#'
+#' @param x An object of class "spider".
+#' @param ... Additional arguments.
+#' @return The original SPIDER object, invisibly.
+#' @export
+print.spider <- function(x, ...) {
+
+  evaluated <- vapply(x$group, nrow, integer(1))
+  retained <- lengths(x$selected_group)
+
+  cat("SPIDER Model Search\n")
+  cat("---------------------------\n")
+  cat("Completed dimensions:", length(x$group), "\n")
+  cat("Screened predictors:", length(x$id_screening), "\n")
+  cat("Evaluated models:", sum(evaluated), "\n")
+  cat("Retained models:", sum(retained), "\n")
+
+  invisible(x)
+}
+
+
+#' Summarize a SPIDER model search
+#'
+#' Summarizes evaluated models, retained models, criterion
+#' values, and retention thresholds by model dimension.
+#'
+#' @param object An object of class "spider".
+#' @param ... Additional arguments.
+#' @return A data frame containing search statistics by dimension.
+#' @export
+summary.spider <- function(object, ...) {
+
+  dimensions <- seq_along(object$group)
+
+  best_criterion <- vapply(
+    object$criteria,
+    function(values) {
+      valid <- values[is.finite(values)]
+
+      if (length(valid) == 0L) {
+        return(NA_real_)
+      }
+
+      min(valid)
+    },
+    numeric(1)
+  )
+
+  data.frame(
+    dimension = dimensions,
+    evaluated = vapply(object$group, nrow, integer(1)),
+    retained = lengths(object$selected_group),
+    best_criterion = best_criterion,
+    threshold = as.numeric(object$thresholds),
+    row.names = NULL
+  )
+}
+
+
+#' Plot a SPIDER model search
+#'
+#' Visualizes the number of evaluated and retained models
+#' at each completed model dimension.
+#'
+#' @param x An object of class "spider".
+#' @param ... Additional arguments passed to graphics::barplot().
+#' @return The bar positions, invisibly.
+#' @export
+plot.spider <- function(x, ...) {
+
+  results <- summary(x)
+
+  if (nrow(results) == 0L) {
+    stop("No completed model dimensions are available to plot.")
+  }
+
+  counts <- rbind(
+    Evaluated = results$evaluated,
+    Retained = results$retained
+  )
+
+  positions <- graphics::barplot(
+    counts,
+    beside = TRUE,
+    names.arg = results$dimension,
+    col = c("steelblue", "darkorange"),
+    xlab = "Model dimension",
+    ylab = "Number of models",
+    main = "SPIDER Model Search",
+    legend.text = TRUE,
+    args.legend = list(
+      x = "topright",
+      bty = "n"
+    ),
+    ...
+  )
+
+  invisible(positions)
+}
+=== vignettes/sections/bug_report.Rmd
+
+## Failure Analysis
+
+### Bug 1: Undefined Warning Handler
+
+#### Description
+
+During testing of the initial SPIDER implementation,
+a runtime error was discovered in the argument validation
+process. Providing a decimal value for `p_max` caused the
+function to terminate unexpectedly.
+
+#### Reproducible Example
+
+```{r bug-example, eval=FALSE}
+set.seed(123)
+
+X_bug <- matrix(
+  rnorm(100 * 5),
+  nrow = 100,
+  ncol = 5
+)
+
+y_bug <- 2 * X_bug[, 1] + rnorm(100)
+
+spider(
+  y = y_bug,
+  X = X_bug,
+  p_max = 2.5,
+  q = 0.8,
+  seed = 123
+)
+```
+
+#### Observed Behavior
+
+The following error was reproduced in RStudio:
+
+```
+Error in add_warning("Decimal removed from argument 'p_max'"):
+  could not find function "add_warning"
+```
+
+#### Underlying Cause
+
+The internal warning handler was defined as
+`add_add_warning()`, while subsequent sections of the
+algorithm attempted to call `add_warning()`.
+
+Because the function names were inconsistent, R could
+not locate the intended warning handler.
+
+
+#### Implemented Correction
+
+The warning handler was renamed from
+`add_add_warning()` to `add_warning()`.
+
+The correction was implemented by Conley Menifee
+in Git commit `9071386` on December 2, 2026.
+
+```{r warning-handler-fix, eval=FALSE}
+add_warning <- function(message) {
+  add_warnings_list <<- c(add_warnings_list, message)
+}
+```
+
+#### Regression Testing
+
+A regression test was added to
+`tests/testthat/test-edge-cases.R` to verify that
+a decimal value of p_max no longer causes an
+undefined-function error.
+
+The test checks the returned S3 class, completed
+search depth, and recorded warning message.
+
+#### Verification of Corrected Behavior
+
+On December 3, 2026, the original reproducible
+example was executed again against the corrected
+implementation.
+
+The function completed successfully and returned
+the following results:
+
+| Verification | Observed result |
+|---|---|
+| Object class | spider |
+| Recorded warning | Decimal removed from argument 'p_max' |
+| Completed search depth | 2 |
+| Undefined-function error | No longer occurred |
+
+The original warning-handler failure was therefore
+successfully corrected and manually verified.
+
+A separate metadata issue was observed: the stopping
+reason was empty. This issue is independent of the
+original warning-handler bug.
+
+The complete automated regression suite must be
+rerun after baseline algorithm integration.
+=== .Rbuildignore
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.gitignore$
+^\.github$
+^README\.md$
+^AI_USAGE\.md$
+^DESIGN\.md$
+^SPIDER_source\.R$
+^LICENSE\.md$
+^vignettes/final_project\.html$=== AI_USAGE.md
+# AI Usage and Validation
+
+## 1. Purpose
+
+This document records the use of artificial intelligence tools during the development of the SPIDER R package.
+
+AI assistance is used to support development, debugging, documentation and learning. All group members remain responsible for understanding, reviewing, testing and validating their contributions.
+
+## 2. AI Systems Used
+
+| Group Member | AI System | Purpose | Conversation Link or Export |
+|---|---|---|---|
+| Emir  | OpenAI ChatGPT | Project organization, package structure and development guidance | To be added |
+| Conley | To be completed by Conley | | |
+| Dawson | To be completed by Dawson | | |
+
+## 3. Individual AI Usage
+
+### 3.1. Conley
+
+**AI systems used:**
+
+To be completed.
+
+**Affected files or functions:**
+
+To be completed.
+
+**Conversation links or exports:**
+
+To be completed.
+
+**Modifications and validation:**
+
+To be completed.
+
+### 3.2. Emir Karabiber
+
+**AI system used:** OpenAI ChatGPT.
+
+**Purpose of assistance:**
+
+- Understanding the final project requirements.
+- Organizing group responsibilities and GitHub tasks.
+- Planning the R package structure.
+- Preparing initial package configuration files.
+- Planning package methods and automated tests.
+
+**Affected files and components:**
+
+- GitHub project task list.
+- DESCRIPTION.
+- NAMESPACE.
+- README.md.
+- AI_USAGE.md.
+- .gitignore.
+- .Rbuildignore.
+- spider.Rproj.
+- Initial testing infrastructure.
+
+**Conversation links or exports:**
+
+To be added.
+
+**Modifications and validation:**
+
+The proposed package configuration and documentation will be reviewed against the project instructions and validated using R package development tools. Actual validation results and modifications will be recorded as development progresses.
+
+AI assistance:
+- Initial implementation of print.spider(), summary.spider(),
+  plot.spider(), and extract_models().
+- Roxygen2 documentation.
+- Construction of a controlled mock SPIDER object.
+- Suggestions for correctness checks.
+
+Human validation:
+- Executed all four functions independently in RStudio.
+- Verified that 8 evaluated models and 6 retained models
+  were reported correctly.
+- Verified the dimension-specific summary statistics.
+- Visually inspected the generated bar plot.
+- Confirmed that the extracted data frame contained
+  8 rows and 5 columns.
+- Executed seven stopifnot() assertions successfully.
+
+Result:
+All preliminary manual checks passed. Compatibility with
+the completed baseline algorithm remains to be verified.
+
+
+
+### Automated Testing and Failure Analysis
+
+Date: December 2, 2026
+
+AI system: ChatGPT
+
+#### Automated Method Testing
+
+ChatGPT assisted with the development of automated
+tests for the S3 methods and model extraction function.
+
+The tests were executed independently in RStudio
+using a controlled mock SPIDER object.
+
+Observed results:
+
+- Passed assertions: 41
+- Failed assertions: 0
+- Test warnings: 0
+- Skipped assertions: 0
+
+Additional DESCRIPTION formatting warnings were
+identified outside the test assertions.
+
+#### Identification of an Implementation Bug
+
+During an AI-assisted review of SPIDER_source.R,
+an inconsistent warning-handler name was identified.
+
+The AI suggested that providing a decimal p_max
+argument could reproduce the failure.
+
+This suggestion was tested manually using reproducible
+synthetic data with seed 123.
+
+The observed error was:
+
+    could not find function "add_warning"
+
+The original failure was successfully reproduced.
+A correction was proposed and documented for review
+by the baseline algorithm developer.
+
+Verification of the corrected implementation remains
+pending.
+
+
+### Verification of Warning-Handler Correction
+
+Date: December 3, 2026
+
+AI system: ChatGPT
+
+An earlier AI-assisted code review identified an
+inconsistent warning-handler function name.
+
+The original failure was independently reproduced
+in RStudio and communicated to the baseline
+algorithm developer.
+
+Conley Menifee corrected the implementation in
+Git commit 9071386.
+
+The original reproducible example was executed again
+after obtaining the corrected source code.
+
+Observed results:
+
+- Returned object class: spider
+- Warning message correctly recorded
+- Completed search depth: 2
+- Original undefined-function error eliminated
+
+The proposed correction was therefore manually
+verified against the actual implementation.
+
+### Package Documentation and Loading Validation
+
+Date: December 3, 2026
+
+AI system: ChatGPT
+
+Roxygen2 documentation was generated using
+devtools::document().
+
+The generated documentation and NAMESPACE were
+inspected manually.
+
+The package was loaded using devtools::load_all(),
+and the automated method tests were executed again.
+
+Results:
+
+- Passed assertions: 41
+- Failed assertions: 0
+- Warnings: 0
+- Skipped assertions: 0
+
+Full baseline and variant integration remains pending.
+
+### 3.3. Dawson
+
+**AI systems used:**
+
+To be completed.
+
+**Affected files or functions:**
+
+To be completed.
+
+**Conversation links or exports:**
+
+To be completed.
+
+**Modifications and validation:**
+
+To be completed.
+
+## 4. Specific AI Validation Examples
+
+The group will document at least three specific examples in which AI-generated suggestions were tested, corrected, rejected or substantially modified.
+
+### Example 1
+
+- Group member:
+- Original AI suggestion:
+- Affected file or function:
+- Identified issue:
+- Validation method:
+- Correction or decision:
+- Final result:
+- Conversation reference:
+
+### Example 2
+
+- Group member:
+- Original AI suggestion:
+- Affected file or function:
+- Identified issue:
+- Validation method:
+- Correction or decision:
+- Final result:
+- Conversation reference:
+
+### Example 3
+
+- Group member:
+- Original AI suggestion:
+- Affected file or function:
+- Identified issue:
+- Validation method:
+- Correction or decision:
+- Final result:
+- Conversation reference:
+
+## 5. Responsible AI Use
+
+All AI-generated code and explanations must be reviewed by the group. Suggestions are not considered correct solely because they were generated by an AI system.
+
+The group will verify correctness through automated testing, reproducible examples, package checks and comparison with the SPIDER Algorithm Specification.
+
+## 6. External Sources and Attribution
+
+External code, documentation and explanations used during development will be recorded here, with appropriate attribution and license information where applicable.test-baseline.R
+test-edge-cases.R
+test-invariants.R
+test-methods.R
+test-variant.R
+     199 tests/testthat/test-baseline.R
+     311 tests/testthat/test-edge-cases.R
+     333 tests/testthat/test-invariants.R
+     251 tests/testthat/test-methods.R
+       0 tests/testthat/test-variant.R
+    1094 total
+Local main matches origin/main, so nothing new upstream. Next I'll check what contract the tests expect and whether R is available to run them.
+
+Bash Inspect how tests reference spider and R availability
+IN
+which R Rscript; grep -n "source\|spider(\|\$thresholds\|\$threshold\|\$criteria\|skip" tests/testthat/*.R | head -40; cat tests/testthat.R
+
+OUT
+stty: stdin isn't a terminal
+/usr/local/bin/R
+/usr/local/bin/Rscript
+tests/testthat/test-baseline.R:20:  result <- spider(
+tests/testthat/test-baseline.R:55:  result <- spider(
+tests/testthat/test-baseline.R:87:  result <- spider(
+tests/testthat/test-baseline.R:119:  result <- spider(
+tests/testthat/test-baseline.R:162:  result <- spider(
+tests/testthat/test-baseline.R:189:  result <- spider(
+tests/testthat/test-invariants.R:27:  spider(
+tests/testthat/test-invariants.R:219:  first <- spider(
+tests/testthat/test-invariants.R:227:  second <- spider(
+tests/testthat/test-invariants.R:252:  first <- spider(
+tests/testthat/test-invariants.R:260:  second <- spider(
+tests/testthat/test-invariants.R:286:      spider(
+tests/testthat/test-edge-cases.R:27:    spider(dat$y, dat$X, p_max = -1, q = 0.8),
+tests/testthat/test-edge-cases.R:32:    spider(dat$y, dat$X, p_max = 100, q = 0.8),
+tests/testthat/test-edge-cases.R:37:    spider(dat$y, dat$X, p_max = NA_real_, q = 0.8),
+tests/testthat/test-edge-cases.R:42:    spider(dat$y, dat$X, p_max = "invalid", q = 0.8),
+tests/testthat/test-edge-cases.R:55:      spider(dat$y, dat$X, p_max = 3, q = bad_q),
+tests/testthat/test-edge-cases.R:69:      spider(
+tests/testthat/test-edge-cases.R:86:    spider(
+tests/testthat/test-edge-cases.R:101:    spider(
+tests/testthat/test-edge-cases.R:110:    spider(
+tests/testthat/test-edge-cases.R:124:  result <- spider(
+tests/testthat/test-edge-cases.R:153:  result <- spider(
+tests/testthat/test-edge-cases.R:182:  result <- spider(
+tests/testthat/test-edge-cases.R:221:  result <- spider(
+tests/testthat/test-edge-cases.R:260:  result <- spider(
+tests/testthat/test-edge-cases.R:293:  result <- spider(
+tests/testthat/test-methods.R:54:  x <- make_mock_spider()
+tests/testthat/test-methods.R:71:  x <- make_mock_spider()
+tests/testthat/test-methods.R:87:  x <- make_mock_spider()
+tests/testthat/test-methods.R:105:  x <- make_mock_spider()
+tests/testthat/test-methods.R:128:  x <- make_mock_spider()
+tests/testthat/test-methods.R:159:  x <- make_mock_spider()
+tests/testthat/test-methods.R:182:  x <- make_mock_spider()
+tests/testthat/test-methods.R:202:  x <- make_mock_spider()
+tests/testthat/test-methods.R:230:  x <- make_mock_spider()
+tests/testthat/test-methods.R:243:  x <- make_mock_spider()
+library(testthat)
+library(spider)
+
+test_check("spider")
+Running the test suite against the package as it stands, and also with SPIDER_source.R sourced in:
+
+Bash Run test suite with and without spider() sourced
+IN
+Rscript -e 'suppressMessages(devtools::load_all(quiet=TRUE)); cat("spider exported:", exists("spider"), "\n"); r<-as.data.frame(testthat::test_dir("tests/testthat", reporter="silent", stop_on_failure=FALSE)); print(aggregate(cbind(passed,failed,error=as.integer(error))~file, r, sum))' 2>&1 | tail -15
+echo ======== WITH SOURCE
+Rscript -e 'suppressMessages(devtools::load_all(quiet=TRUE)); source("SPIDER_source.R"); assign("spider", spider, envir=globalenv()); r<-as.data.frame(testthat::test_dir("tests/testthat", reporter="silent", stop_on_failure=FALSE)); print(aggregate(cbind(passed,failed,error=as.integer(error))~file, r, sum)); set.seed(1); X<-as.matrix(mtcars[,2:8]); f<-tryCatch(spider(mtcars$mpg,X,3,0.5,100), error=function(e) e); str(f, max.level=1); print(tryCatch(extract_models(f),error=function(e) conditionMessage(e))); print(tryCatch(print(f),error=function(e) conditionMessage(e)))' 2>&1 | tail -40
+
+OUT
+stty: stdin isn't a terminal
+Error in loadNamespace(x) : there is no package called ‘devtools’
+Calls: suppressMessages ... loadNamespace -> withRestarts -> withOneRestart -> doWithOneRestart
+Execution halted
+======== WITH SOURCE
+Error in loadNamespace(x) : there is no package called ‘devtools’
+Calls: suppressMessages ... loadNamespace -> withRestarts -> withOneRestart -> doWithOneRestart
+Execution halted
+Bash Check which R dev packages are installed
+IN
+Rscript -e 'cat(sapply(c("testthat","pkgload","ISLR2","knitr","rmarkdown","roxygen2"), requireNamespace, quietly=TRUE))' 2>&1 | tail -2
+
+OUT
+stty: stdin isn't a terminal
+FALSE TRUE TRUE TRUE TRUE TRUE
+testthat and devtools aren't installed, so I can't run the test suite without installing packages. Instead I'll run spider() directly against the package's methods in base R:
+
+Bash Probe spider() output structure and method compatibility
+IN
+Rscript -e 'pkgload::load_all(quiet=TRUE); source("SPIDER_source.R"); X<-as.matrix(mtcars[,2:8]); f<-spider(mtcars$mpg,X,3,0.5,100); str(f[c("id_screening","group","selected_group","criteria","threshold")], max.level=2); str(f$meta[c("quantile_type","completed_depth","stopping_reason")]); for (fn in c("print","summary","extract_models")) cat(fn,":", tryCatch({capture.output(get(fn)(f)); "OK"},error=function(e) conditionMessage(e)),"\n"); cat("p_max=\"a\":", tryCatch({spider(mtcars$mpg,X,"a",0.5);"no error"},error=function(e) conditionMessage(e)),"\n"); cat("q=2:", tryCatch({g<-spider(mtcars$mpg,X,3,2); paste("returned; errors recorded:",length(g$meta$errors))},error=function(e) conditionMessage(e)),"\n")' 2>&1 | tail -40
+
+OUT
+stty: stdin isn't a terminal
+List of 5
+ $ id_screening  : int [1:4] 5 1 2 3
+ $ group         :List of 3
+  ..$ : int [1:7] 1 2 3 4 5 6 7
+  ..$ : int [1:12, 1:2] 1 5 3 5 5 2 2 1 3 2 ...
+  ..$ : int [1:12, 1:3] 3 5 1 5 5 2 1 5 3 5 ...
+ $ selected_group:List of 3
+  ..$ dimension_1: int [1:4, 1] 3 5 1 5
+  ..$ dimension_2: int [1:6, 1:2] 1 5 3 5 5 2 5 1 5 3 ...
+  ..$ dimension_3: int [1:6, 1:3] 3 5 1 5 5 2 5 3 5 1 ...
+ $ criteria      : num [1:16] 166 169 170 181 155 ...
+ $ threshold     :List of 3
+  ..$ : chr "wt"
+  ..$ : chr [1:2] "cyl" "wt"
+  ..$ : chr [1:3] "hp" "wt" "cyl"
+List of 3
+ $ quantile_type  : num 0.5
+ $ completed_depth: num 3
+ $ stopping_reason: chr(0)
+print : values must be length 1,
+ but FUN(X[[1]]) result is length 0
+summary : values must be length 1,
+ but FUN(X[[1]]) result is length 0
+extract_models : Invalid candidate-model matrix at dimension 1.
+p_max="a": non-numeric argument to mathematical function
+q=2: returned; errors recorded: 1
+I read the assignment (~/Downloads/Final_Project_2026.html, downloaded today), your untracked vignettes/final_project.Rmd, and the whole repo. Everything is due tomorrow, Fri Dec 4 at 11:59pm: the repo must be made public and the knitted HTML submitted to Canvas. Your local main matches GitHub, so nobody has pushed anything newer.
+
+The other recent downloads (the ABIDE .mat/.csv files, the PCA/LDA notebooks, Exam 2 and HW2 PDFs) are from a different course and don't affect this project.
+
+The main problem: spider() isn't in the package and doesn't meet the spec yet
+spider() only exists in SPIDER_source.R, which sits at the repo root and is excluded by .Rbuildignore. So library(spider) has no spider() function. That's why every analysis chunk in your vignette is switched off, and why the baseline, invariant and edge-case tests can't pass.
+
+I sourced it and ran it on mtcars:
+
+Check	Result
+print(), summary(), extract_models()	All three error out on the real object. The methods (built against a mock object) expect a different shape.
+group[[1]]	A plain vector, not a 1-column matrix.
+criteria	One flat vector, not values per dimension. It is also misaligned: it is overwritten from index 1 at each dimension and keeps only the screened singletons.
+selected_group	Holds predictor matrices instead of row indices. Dimension 1 is built from the wrong variable (model_new), so the same predictor appears twice.
+threshold	Holds predictor names, not criterion values. The methods also look for it as thresholds.
+meta$stopping_reason	Always empty, because it is set after meta is built.
+meta$quantile_type	Stores q instead of the quantile type.
+Invalid inputs	Errors are collected but never stopped on. q = 2 returns an object, and p_max = "a" crashes with an unrelated message.
+Parts of the spec it doesn't implement at all:
+
+Screening and retention should use the empirical q-quantile (quantile(type = quantile_type)). It uses round(q * n) instead.
+Predictor sets aren't sorted into a canonical order or deduplicated, so {1,5} and {5,1} are both stored.
+When more than m candidates exist, it should randomly sample m per dimension. Instead m acts as one global stopping cap, so seed never actually affects anything.
+There is no documented rule for ties.
+What needs to be done, by owner
+Conley (or whoever has time):
+
+Rewrite spider() to match the spec and the return shape the methods expect (per-dimension group matrices, aligned criteria, selected_group as row indices, numeric thresholds, complete meta).
+Move it into R/spider.R with roxygen docs and @export, then delete SPIDER_source.R.
+Build the variant: the README promises spider_rashomon(), but nothing exists and test-variant.R is empty.
+Write DESIGN.md, which is required and missing.
+Emir:
+
+Install testthat/devtools and get the tests passing against the real spider().
+Run devtools::check() and get it to 0 errors. Any warnings or notes have to be explained in the report.
+Update the README so the "Planned Usage" example is the real, verified one.
+You (Dawson):
+
+Commit vignettes/final_project.Rmd; it's currently untracked.
+Once spider() works, knit the vignette and fill in the three TODOs: Section 4.5 (simulation interpretation), Section 5.7 (what the Rashomon results do and don't show), and Section 6 (variant comparison under an equal computational budget).
+Update the bug report in bug_report.Rmd. The current bug (the misnamed warning helper) is fine, but its "Completed search depth: 2" table is from the old code and will need re-verifying. The empty stopping reason or the duplicated predictor sets would make a stronger bug example.
+Everyone:
+
+Finish AI_USAGE.md: your section and Conley's are blank, no chat links are included, and all three required validation examples are empty templates.
+Each member needs meaningful commits.
+Make the repo public, knit the final HTML and submit it before the deadline. The Canvas report has to match the final repo version.
+Your vignette itself is in good shape: the simulation design and College analysis already cover the required content. Everything waits on a working, exported spider(), so start there.

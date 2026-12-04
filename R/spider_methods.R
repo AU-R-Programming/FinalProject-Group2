@@ -1,4 +1,3 @@
-
 #' Print a SPIDER model search
 #'
 #' Displays a concise overview of a fitted SPIDER object.
@@ -6,6 +5,19 @@
 #' @param x An object of class "spider".
 #' @param ... Additional arguments.
 #' @return The original SPIDER object, invisibly.
+#' @examples
+#' fit <- structure(
+#'   list(
+#'     group = list(matrix(1:3, ncol = 1)),
+#'     criteria = list(c(100, 105, 110)),
+#'     selected_group = list(c(1L, 2L)),
+#'     id_screening = c(1L, 2L),
+#'     thresholds = 105,
+#'     meta = list(completed_depth = 1L)
+#'   ),
+#'   class = "spider"
+#' )
+#' print(fit)
 #' @export
 print.spider <- function(x, ...) {
   
@@ -31,6 +43,19 @@ print.spider <- function(x, ...) {
 #' @param object An object of class "spider".
 #' @param ... Additional arguments.
 #' @return A data frame containing search statistics by dimension.
+#' @examples
+#' fit <- structure(
+#'   list(
+#'     group = list(matrix(1:3, ncol = 1)),
+#'     criteria = list(c(100, 105, 110)),
+#'     selected_group = list(c(1L, 2L)),
+#'     id_screening = c(1L, 2L),
+#'     thresholds = 105,
+#'     meta = list(completed_depth = 1L)
+#'   ),
+#'   class = "spider"
+#' )
+#' summary(fit)
 #' @export
 summary.spider <- function(object, ...) {
   
@@ -69,6 +94,19 @@ summary.spider <- function(object, ...) {
 #' @param x An object of class "spider".
 #' @param ... Additional arguments passed to graphics::barplot().
 #' @return The bar positions, invisibly.
+#' @examples
+#' fit <- structure(
+#'   list(
+#'     group = list(matrix(1:3, ncol = 1)),
+#'     criteria = list(c(100, 105, 110)),
+#'     selected_group = list(c(1L, 2L)),
+#'     id_screening = c(1L, 2L),
+#'     thresholds = 105,
+#'     meta = list(completed_depth = 1L)
+#'   ),
+#'   class = "spider"
+#' )
+#' plot(fit)
 #' @export
 plot.spider <- function(x, ...) {
   
