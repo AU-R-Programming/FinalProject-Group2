@@ -73,7 +73,38 @@ a decimal value of p_max no longer causes an
 undefined-function error.
 
 The test checks the returned S3 class, completed
-search depth, and recorded warning message.
+search depth, and recorded warning message. Before
+the correction it failed with the undefined-function
+error above; after the correction it passes.
+
+```{r bug-regression-test, eval = FALSE}
+test_that("decimal p_max does not trigger an undefined warning handler", {
+
+  dat <- make_edge_data()
+
+  # Regression test for the bug reproduced on December 2.
+  # Assumes the documented policy is to round p_max down.
+
+  result <- spider(
+    dat$y, dat$X,
+    p_max = 2.5,
+    q = 0.8,
+    seed = 123
+  )
+
+  expect_s3_class(result, "spider")
+
+  expect_lte(result$meta$completed_depth, 2)
+
+  expect_true(
+    any(grepl(
+      "p_max",
+      result$meta$warnings,
+      fixed = TRUE
+    ))
+  )
+})
+```
 
 #### Verification of Corrected Behavior
 
@@ -94,9 +125,14 @@ the following results:
 The original warning-handler failure was therefore
 successfully corrected and manually verified.
 
-A separate metadata issue was observed: the stopping
-reason was empty. This issue is independent of the
-original warning-handler bug.
+A separate metadata issue was observed at the time: the
+stopping reason was empty. This issue was independent of
+the original warning-handler bug and was fixed in the
+later rewrite of `spider()`; the same example now records
+the stopping reason "The maximum dimension p_max was
+reached".
 
-The complete automated regression suite must be
-rerun after baseline algorithm integration.
+After the rewrite, the example was run again and gave
+the same results as in the table above, and the complete
+automated test suite, including this regression test,
+passes.
