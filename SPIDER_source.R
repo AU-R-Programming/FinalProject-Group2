@@ -638,7 +638,7 @@ spider_diversity <- function(
   }
   
   too_similar <- vector("list", length(selected_group))
-  
+  excluded_group <- list(NA,3)
   for (e in seq_along(selected_group)) {
     mat_e <- selected_group[[e]]
     storage.mode(mat_e) <- "integer"
@@ -670,6 +670,9 @@ spider_diversity <- function(
     }
     
     too_similar[[e]] <- sim_flags
+    excluded_group[[e]] <- matrix(unlist(selected_group[[e]]),ncol = e)[sim_flags,,drop = F]
+    selected_group[[e]]<- matrix(unlist(selected_group[[e]]),ncol = e)[!sim_flags,,drop = F]
+    
   }
   
   names(selected_group) <- dim_names
@@ -692,13 +695,16 @@ spider_diversity <- function(
   spider <- list(
     group = group,
     selected_group = na.omit(selected_group),
+    excluded_group = excluded_group,
     criteria = criteria,
     thresholds = as.numeric(thresholds),
-    meta = meta,
-    too_similar = too_similar
+    meta = meta
   )
   class(spider) <- "spider"
   
   
   spider
 }
+
+
+
