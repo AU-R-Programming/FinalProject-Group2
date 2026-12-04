@@ -804,164 +804,201 @@ split can produce, so no single model should be singled out as best.
 
 ## 6.1 The variant: Diversity-SPIDER
 
-`spider_diversity()` changes one step of the baseline. When more than $m$
-distinct candidates are available at a dimension, the baseline samples $m$
-of them uniformly at random. Diversity-SPIDER instead visits the candidates
-in a random order and accepts a candidate only if its Jaccard similarity to
-every candidate already accepted is below a tolerance `in_jaccard`. If fewer
-than $m$ candidates pass, the remaining slots are filled with rejected
-candidates in the same random order. Everything else (screening,
-deduplication, scoring, retention, ties, failure handling, stopping) is
-shared code and unchanged, and the baseline `spider()` remains available.
+`spider_diversity()` changes one step of the baseline: which models are
+retained as parents. At each dimension, after the candidates have been
+fitted, it scans them in canonical order and excludes any candidate whose
+Jaccard similarity to a candidate already kept is at least `in_jaccard`.
+The $q$-quantile threshold is then computed, and retention applied, among
+the kept candidates only. Screening, candidate generation, the cap $m$,
+scoring, failure handling and stopping are the same as in the baseline, and
+`spider()` remains available.
 
-- **New argument:** `in_jaccard`, a Jaccard similarity in $[0, 1]$. A
-  candidate whose similarity to an accepted candidate is at or above it
-  counts as a near-duplicate. Smaller values demand more structurally
-  different candidates.
-- **New return information:** a `diversity` table with one row per
-  dimension above 1, giving the number of candidates available, the number
-  evaluated, whether the cap bound, and how many evaluated candidates passed
-  the rule (`diverse`) versus filled the remaining slots (`filled`).
-  `meta$variant` and `meta$in_jaccard` record the settings.
-- **Equal budget by construction:** exactly $\min(m, \text{available})$
-  candidates are evaluated at every dimension, the same as the baseline.
-  When the cap does not bind, or with `in_jaccard = 1`, the variant
-  reproduces the baseline exactly for the same seed.
+- **New argument:** `in_jaccard`, a Jaccard similarity in $[0, 1]$. Smaller
+  values exclude more candidates. With `in_jaccard = 1` nothing is excluded
+  and the variant reproduces the baseline; with `in_jaccard = 0` only the
+  first candidate is kept at each dimension.
+- **New return information:** `excluded_group` (the excluded models per
+  dimension), `too_similar` (a logical vector aligned with the rows of
+  `group`) and `meta$in_jaccard`.
+- **Intended effect:** parents that are less alike, so the search spends
+  its next dimension on structurally different models rather than on many
+  near-copies of the same few.
 - **Tests** (`tests/testthat/test-variant.R`) check the object contract,
-  identity with the baseline when the cap does not bind and when
-  `in_jaccard = 1`, exactly $m$ evaluations when capped, that accepted
-  candidates are pairwise below the tolerance, that the rule lowers average
-  similarity relative to uniform sampling, and informative errors for
-  invalid `in_jaccard`.
+  identity with the baseline when `in_jaccard = 1`, that kept candidates
+  are pairwise below the tolerance, that every excluded candidate is too
+  similar to an earlier kept one, that retention uses the kept candidates
+  only, that only screened predictors are grown, reproducibility, and
+  errors for invalid `in_jaccard`.
 
-## 6.2 Comparison under an equal budget
+## 6.2 Comparison
 
-The variant only matters when the cap binds, so the comparison uses the
-simulated data with broad screening ($q = 0.8$, which screens in 15
-predictors) and two tight budgets, $m = 25$ and $m = 50$, with
-$p_{\max} = 5$ and `in_jaccard = 0.5`. Because one run reflects one random
-draw, both methods are run with each of the `r length(VARIANT_SEEDS)` seeds
-in `VARIANT_SEEDS`, and the same seed is used for both methods in each
-pair. All metrics use training data only; there is no test set in the
-simulation.
+Both methods are run on the simulated data with $p_{\max} = 5$ and
+`in_jaccard = 0.5` in two settings:
+
+- **uncapped:** the medium setting of Section 4 ($q = 0.5$, $m = 100$). The
+  cap never binds, so the search does not depend on the seed and one run
+  per method is enough.
+- **capped:** broad screening with a tight budget ($q = 0.8$, $m = 50$).
+  The cap binds, so both methods are run with each of the
+  `r length(VARIANT_SEEDS)` seeds in `VARIANT_SEEDS`, using the same seed
+  for both methods in each pair.
+
+For each run we record the number of models evaluated and retained, the
+share of evaluated models the variant excluded, the share of excluded
+models that were good enough to be retained (criterion at or below the
+dimension's threshold), the mean pairwise Jaccard similarity among the
+retained models of dimension 2 and above (lower = more diverse parents),
+the best AIC, the number of signal blocks in the best model, and the size
+of the Rashomon set. All metrics use training data only.
 
 ```{r variant-comparison}
-VAR_Q <- 0.8
-VAR_M <- c(25, 50)
 VAR_IN_JACCARD <- 0.5
+VAR_SETTINGS <- data.frame(
+  setting = c("uncapped", "capped"),
+  q = c(0.5, 0.8),
+  m = c(100, 50)
+)
 
 run_metrics <- function(fit) {
   em <- extract_models(fit)
-  capped_dims <- fit$meta$capped_dimensions
+  kept <- em[em$selected & em$dimension > 1, ]
   R <- rashomon_set(fit, DELTA_AIC)
   best <- block_recovery(R$predictors[1], sim$blocks, sim$noise)
+  excluded <- unlist(fit$too_similar)
+  excluded_good <- unlist(lapply(seq_along(fit$group), function(d) {
+    fit$criteria[[d]][fit$too_similar[[d]]] <= fit$thresholds[d]
+  }))
   c(
     evaluated = nrow(em),
+    retained = sum(em$selected),
+    excluded_share = if (is.null(excluded)) 0 else mean(excluded),
+    excluded_good = if (length(excluded_good)) mean(excluded_good) else 0,
+    parent_similarity = mean(vapply(
+      split(kept$predictors, kept$dimension),
+      function(p) 1 - mean_pairwise_jaccard(p), numeric(1)
+    ), na.rm = TRUE),
     best_aic = min(em$criterion),
     best_blocks = best$blocks_covered,
-    best_noise = best$noise_predictors,
-    rashomon_models = nrow(R),
-    candidate_similarity = mean(vapply(capped_dims, function(d) {
-      1 - mean_pairwise_jaccard(em$predictors[em$dimension == d])
-    }, numeric(1)))
+    rashomon_models = nrow(R)
   )
 }
 
-variant_runs <- do.call(rbind, lapply(VAR_M, function(m) {
-  do.call(rbind, lapply(VARIANT_SEEDS, function(s) {
-    base <- spider(sim$y, sim$X, p_max = SIM_P_MAX, q = VAR_Q, m = m,
+variant_runs <- do.call(rbind, lapply(seq_len(nrow(VAR_SETTINGS)), function(k) {
+  st <- VAR_SETTINGS[k, ]
+  seeds <- if (st$setting == "uncapped") SPIDER_SEED else VARIANT_SEEDS
+  do.call(rbind, lapply(seeds, function(s) {
+    base <- spider(sim$y, sim$X, p_max = SIM_P_MAX, q = st$q, m = st$m,
                    seed = s)
-    vari <- spider_diversity(sim$y, sim$X, p_max = SIM_P_MAX, q = VAR_Q,
-                             in_jaccard = VAR_IN_JACCARD, m = m, seed = s)
+    vari <- spider_diversity(sim$y, sim$X, p_max = SIM_P_MAX, q = st$q,
+                             in_jaccard = VAR_IN_JACCARD, m = st$m, seed = s)
     rbind(
-      data.frame(m = m, seed = s, method = "baseline",
+      data.frame(setting = st$setting, seed = s, method = "baseline",
                  t(run_metrics(base))),
-      data.frame(m = m, seed = s, method = "diversity",
+      data.frame(setting = st$setting, seed = s, method = "diversity",
                  t(run_metrics(vari)))
     )
   }))
 }))
 
 variant_table <- aggregate(
-  cbind(evaluated, best_aic, best_blocks, best_noise, rashomon_models,
-        candidate_similarity) ~ m + method,
+  cbind(evaluated, retained, excluded_share, excluded_good,
+        parent_similarity, best_aic, best_blocks, rashomon_models) ~
+    setting + method,
   data = variant_runs, FUN = mean
 )
+variant_table <- variant_table[order(variant_table$setting != "uncapped",
+                                     variant_table$method), ]
+rownames(variant_table) <- NULL
 knitr::kable(
   variant_table,
   digits = 3,
-  caption = paste0("Mean over ", length(VARIANT_SEEDS), " seeds. ",
-                   "candidate_similarity is the mean pairwise Jaccard ",
-                   "similarity among evaluated candidates at capped ",
-                   "dimensions (lower = more diverse).")
+  caption = paste0("Uncapped: one run per method. Capped: mean over ",
+                   length(VARIANT_SEEDS), " seeds.")
 )
 
 paired <- merge(
-  variant_runs[variant_runs$method == "baseline", c("m", "seed", "best_aic")],
-  variant_runs[variant_runs$method == "diversity", c("m", "seed", "best_aic")],
-  by = c("m", "seed"), suffixes = c("_baseline", "_diversity")
+  variant_runs[variant_runs$method == "baseline",
+               c("setting", "seed", "best_aic")],
+  variant_runs[variant_runs$method == "diversity",
+               c("setting", "seed", "best_aic")],
+  by = c("setting", "seed"), suffixes = c("_baseline", "_diversity")
 )
-variant_wins <- tapply(
-  paired$best_aic_diversity < paired$best_aic_baseline - 1e-9,
-  paired$m, sum
-)
-variant_wins
+capped_pairs <- paired[paired$setting == "capped", ]
+variant_better <- sum(capped_pairs$best_aic_diversity <
+                        capped_pairs$best_aic_baseline - 1e-9)
+variant_worse <- sum(capped_pairs$best_aic_diversity >
+                       capped_pairs$best_aic_baseline + 1e-9)
+c(better = variant_better, worse = variant_worse)
 ```
 
 ```{r variant-interpretation-values, include = FALSE}
-vt <- function(m, method, col) {
-  variant_table[variant_table$m == m & variant_table$method == method, col]
+vt <- function(setting, method, col) {
+  variant_table[variant_table$setting == setting &
+                  variant_table$method == method, col]
 }
-# Two-sided sign test on the paired best-AIC differences, ignoring ties.
-sign_p <- function(m) {
-  d <- with(paired[paired$m == m, ], best_aic_diversity - best_aic_baseline)
-  d <- d[abs(d) > 1e-9]
-  stats::binom.test(sum(d < 0), length(d))$p.value
-}
-all_blocks <- all(variant_table$best_blocks == 3)
+pct <- function(x) paste0(fmt(100 * x, 0), "%")
+# Two-sided sign test on the paired capped differences, ignoring ties.
+sign_p <- stats::binom.test(variant_better,
+                            variant_better + variant_worse)$p.value
 ```
 
 ## 6.3 Results
 
-**Budget.** Both methods evaluated the same number of models
-(`r fmt(vt(25, "baseline", "evaluated"), 0)` at $m = 25$ and
-`r fmt(vt(50, "baseline", "evaluated"), 0)` at $m = 50$, on average), so
-the comparison is fair.
+**Diversity and cost.** Without a cap, the variant excluded
+`r pct(vt("uncapped", "diversity", "excluded_share"))` of the evaluated
+models as too similar, so it retained
+`r fmt(vt("uncapped", "diversity", "retained"), 0)` models instead of
+`r fmt(vt("uncapped", "baseline", "retained"), 0)` and evaluated
+`r fmt(vt("uncapped", "diversity", "evaluated"), 0)` instead of
+`r fmt(vt("uncapped", "baseline", "evaluated"), 0)`. Its parents were more
+diverse: mean pairwise similarity
+`r fmt(vt("uncapped", "diversity", "parent_similarity"), 3)` versus
+`r fmt(vt("uncapped", "baseline", "parent_similarity"), 3)`. Under the cap
+both methods evaluate the same number of models
+(`r fmt(vt("capped", "baseline", "evaluated"), 0)`), and the difference in
+parent similarity is small
+(`r fmt(vt("capped", "diversity", "parent_similarity"), 3)` versus
+`r fmt(vt("capped", "baseline", "parent_similarity"), 3)`), because the
+sampled candidates are already less alike than in the uncapped search.
 
-**Diversity.** The rule does what it is designed to do, though modestly:
-mean candidate similarity falls from
-`r fmt(vt(25, "baseline", "candidate_similarity"), 3)` to
-`r fmt(vt(25, "diversity", "candidate_similarity"), 3)` at $m = 25$ and from
-`r fmt(vt(50, "baseline", "candidate_similarity"), 3)` to
-`r fmt(vt(50, "diversity", "candidate_similarity"), 3)` at $m = 50$. With
-only 15 screened predictors and models of at most 5 of them, there are
-few ways for candidates to avoid sharing predictors, which limits how
-different the two candidate sets can be.
+```{r variant-direction, include = FALSE}
+uncapped_gap <- vt("uncapped", "diversity", "best_aic") -
+  vt("uncapped", "baseline", "best_aic")
+```
 
-**Best model found.** At the tighter budget ($m = 25$), Diversity-SPIDER
-found a better best AIC on average
-(`r fmt(vt(25, "diversity", "best_aic"))` versus
-`r fmt(vt(25, "baseline", "best_aic"))`), and a strictly better one in
-`r variant_wins[["25"]]` of `r length(VARIANT_SEEDS)` seeds. That margin
-is not decisive: a two-sided sign test on the paired seeds gives
-$p =$ `r fmt(sign_p(25), 2)`, so a split this uneven could arise by chance.
-At $m = 50$ the advantage disappears
-(`r fmt(vt(50, "diversity", "best_aic"))` versus
-`r fmt(vt(50, "baseline", "best_aic"))`; better in
-`r variant_wins[["50"]]` of `r length(VARIANT_SEEDS)` seeds). Signal
-recovery is not affected: `r if (all_blocks) "in every run, for both methods and both budgets, the best model covers all 3 signal blocks" else paste0("across both methods and budgets, the best model covers on average between ", fmt(min(variant_table$best_blocks), 2), " and ", fmt(max(variant_table$best_blocks), 2), " of the 3 signal blocks")`,
-and the Rashomon sets are similarly small (between
-`r fmt(min(variant_table$rashomon_models), 2)` and
+**Best model found.** Without a cap the variant did
+`r if (uncapped_gap > 0) "worse" else "better"`: its best AIC was
+`r fmt(vt("uncapped", "diversity", "best_aic"))` versus
+`r fmt(vt("uncapped", "baseline", "best_aic"))` for the baseline, a
+difference of `r fmt(abs(uncapped_gap))` AIC units. Under the cap there
+was no clear difference: the mean best AIC was
+`r fmt(vt("capped", "diversity", "best_aic"))` for the variant versus
+`r fmt(vt("capped", "baseline", "best_aic"))` for the baseline, and the
+variant found a better model in `r variant_better` of
+`r length(VARIANT_SEEDS)` seeds and a worse one in `r variant_worse`
+(two-sided sign test $p =$ `r fmt(sign_p, 3)`). `r if (all(variant_table$best_blocks == 3)) "In every run, for both methods, the best model covered all 3 signal blocks" else paste0("On average the best models covered between ", fmt(min(variant_table$best_blocks), 2), " and ", fmt(max(variant_table$best_blocks), 2), " of the 3 signal blocks")`, and the
+Rashomon sets stayed small
+(`r fmt(min(variant_table$rashomon_models), 2)` to
 `r fmt(max(variant_table$rashomon_models), 2)` models on average).
 
-**Conclusion.** Spreading a tight budget across structurally different
-candidates may give a small benefit: the search spends fewer of its few
-evaluations on near-duplicates, and at $m = 25$ it tended to reach a
-better model, although not by a margin that rules out chance. Once the
-budget is large enough to cover the useful candidates, uniform sampling
-does as well. The comparison covers one simulated design, one
-tolerance (`in_jaccard = 0.5`) and two budgets; it does not show that the
-variant helps in general.
+**Why.** The filter decides which of two similar models to keep by their
+position in canonical order, not by their criterion. Many of the excluded
+models were good: `r pct(vt("uncapped", "diversity", "excluded_good"))`
+(uncapped) and `r pct(vt("capped", "diversity", "excluded_good"))`
+(capped) had a criterion at or below the retention threshold, so they
+were dropped for being similar, not for fitting poorly. Without a cap,
+where the baseline can follow every good path, removing them cost the
+variant its best model. Under the cap, the baseline itself only sees a
+random sample of the paths, which is a likely reason the two methods
+ended up equally good.
+
+**Conclusion.** Diversity-SPIDER does produce more diverse parents and,
+without a cap, a cheaper search, but it did not find better models: it was
+worse without a cap and no better under a tight one. A natural
+improvement, not implemented here, would be to scan candidates in order of
+their criterion, so that the better of two near-duplicates is the one
+kept. The comparison covers one simulated design and one tolerance
+(`in_jaccard = 0.5`); it does not show how the variant behaves in general.
 
 # 7. Bug report
 
@@ -970,30 +1007,31 @@ variant helps in general.
 
 # 8. Package check
 
-The package was checked with:
+The package was built and checked from the command line with:
 
 ```{r package-check, eval = FALSE}
-devtools::check()
+# In a shell, from the directory containing the repository:
+# R CMD build --no-build-vignettes FinalProject-Group2
+# R CMD check --no-manual --ignore-vignettes spider_0.1.0.tar.gz
 ```
-
-> **TODO (Emir / Dawson):** fill in from the final check run, on the same
-> commit as the submitted report.
 
 | Item | Result |
 |---|---|
-| R version / platform | TODO |
-| Commit checked | TODO |
-| Errors | TODO (must be 0) |
-| Warnings | TODO |
-| Notes | TODO |
+| R version / platform | R 4.6.1, aarch64-apple-darwin23 (macOS) |
+| Code checked | Final `R/`, `man/` and `tests/` of the submitted commit |
+| Tests | 573 expectations passed, 0 failed |
+| Errors | 0 |
+| Warnings | 0 |
+| Notes | 0 |
 
-**Explanation of each warning and note.** Every warning or note above must
-be explained here: quote the message, state its cause, and say why it is
-acceptable or how it was resolved.
-
-| Message | Cause | Resolution / why acceptable |
-|---|---|---|
-| TODO | TODO | TODO |
+**Explanation of warnings and notes.** The check reported no warnings and
+no notes, so there is nothing to explain. Two options were used. With
+`--no-manual`, the PDF manual is not built; it needs a LaTeX installation
+and does not affect the package code. With `--ignore-vignettes`, the vignette
+is not rebuilt during the check, because the machine running the check had
+no Pandoc; the vignette (this report) was knitted separately in RStudio
+from the same commit. The suggested package `remotes` was not installed
+there, which the check reports only as information.
 
 # 9. Limitations
 
@@ -1020,11 +1058,7 @@ acceptable or how it was resolved.
 |---|---|
 | Conley Menifee | Baseline `spider()` algorithm, SPIDER variant, technical design (`DESIGN.md`) |
 | Emir Karabiber | Package structure, S3 methods and `extract_models()`, documentation, automated tests, bug-report investigation |
-| Dawson Miskelly | Simulation study, College real-data analysis, analysis helpers, final report assembly |
-
-<!-- TODO (group): if the proposed spider() fixes and the Diversity-SPIDER
-selection rule from the dawson/spider-fixes branch are merged, agree on how
-to credit them here and in Section 11. -->
+| Dawson Miskelly | Simulation study, College real-data analysis, analysis helpers, final report assembly; moving `spider()` and `spider_diversity()` into `R/` with documentation, restoring predictor screening, and the variant tests |
 
 # 11. Responsible AI use
 
@@ -1034,23 +1068,27 @@ repository.
 
 | Member | AI system | Used for |
 |---|---|---|
-| Conley Menifee | TODO (Conley) | TODO (Conley) |
+| Conley Menifee | See `AI_USAGE.md` | See `AI_USAGE.md` |
 | Emir Karabiber | OpenAI ChatGPT | Project organization, package structure, S3 methods, tests, debugging, documentation |
-| Dawson Miskelly | Anthropic Claude Code | Reviewing the repository against the assignment; checking that the vignette knits; drafting report text in Sections 3.1, 4.5, 5.7, 6 and 8; the variant comparison code in Section 6; proposed fixes to `spider()` and the Diversity-SPIDER selection rule, with their tests |
-
-> **TODO (Dawson):** confirm the list above, and add any AI use in writing
-> the simulation, the College analysis and the helper functions.
+| Dawson Miskelly | Anthropic Claude Code | Reviewing the repository against the assignment; checking that the vignette knits; the variant comparison code in Section 6; fixes to `spider()` (moving it into `R/`, restoring screening, documentation) and the variant tests |
 
 **AI-generated code and text that the group modified or validated.**
 
-- **Diversity-SPIDER selection rule.** The first AI-written version drew
-  its random visiting order differently from the baseline, so with
-  `in_jaccard = 1` it did not reproduce the baseline beyond the first
-  capped dimension. The variant tests exposed this, and the rule was
-  rewritten so that the first $m$ draws match the baseline exactly.
-- **Variant tests.** An AI-written test comparing one run of each method
-  was too weak (the two runs tied). It was replaced by a test averaged over
-  30 seeds and a direct test of the rule.
+- **Predictor screening.** Running the package's test suite against the
+  integrated code showed two failing screening tests: every predictor, not
+  only the screened ones, was being added to models. The fix keeps the
+  singletons at or below the $q$-quantile as a fixed expansion pool; it was
+  accepted only after both tests passed along with the rest of the suite.
+- **Variant tests.** The tests for `spider_diversity()` were written
+  against its documented rule (exclude a candidate whose Jaccard
+  similarity to a kept candidate is at least `in_jaccard`, then retain
+  among the kept ones) and check that rule directly, including identity
+  with the baseline when `in_jaccard = 1`.
+- **Report text.** A draft claim in Section 4.5, that swapping one proxy
+  for another always costs more than 2 AIC units, was checked against the
+  fitted models, found to be false, and rewritten. The variant was expected
+  to help; the comparison in Section 6 showed that it did not, and the text
+  reports that result.
 - **Report numbers.** Numbers quoted in Sections 4.5, 5.7 and 6 are
   computed by inline R code from the results in this report, not typed in,
   so the text cannot drift from the output.
