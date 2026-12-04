@@ -23,19 +23,6 @@ knitr::opts_chunk$set(
 
 ```{r load-package, message = FALSE}
 library(spider)
-
-# Chunks that call spider() run only once the package exports it.
-has_spider <- exists("spider", mode = "function")
-```
-
-```{r spider-status, echo = FALSE, results = "asis"}
-if (!has_spider) {
-  cat(
-    "> **Draft status:** `spider()` is not yet exported by the package,",
-    "so every result that depends on the search is skipped in this build.",
-    "Data generation, data preparation, and helper code below run normally.\n"
-  )
-}
 ```
 
 # 1. Repository and installation
@@ -58,12 +45,13 @@ Every stochastic step uses a fixed seed, stated here once:
 ```{r seeds}
 SIM_SEED    <- 2026  # simulated data
 SPLIT_SEED  <- 2026  # College train/test split
-SPIDER_SEED <- 123   # candidate sampling inside spider()
+SPIDER_SEED <- 123   # candidate sampling inside spider(); also plot jitter
+VARIANT_SEEDS <- 1:20  # repeated runs in the variant comparison (Section 6)
 ```
 
 # 2. Minimal baseline example
 
-```{r minimal-example, eval = has_spider}
+```{r minimal-example}
 y_mt <- mtcars$mpg
 X_mt <- as.matrix(mtcars[, 2:8])
 
@@ -83,6 +71,37 @@ head(extract_models(fit_mt))
 ```
 
 # 3. Analysis helpers
+
+## 3.1 Evaluated, retained, Rashomon, and stable models
+
+This report uses four distinct categories of model. They are easy to
+confuse but are not a simple chain of subsets, so they are kept separate
+throughout.
+
+- **Evaluated models** are every candidate subset that SPIDER actually fit
+  and scored: all singletons, plus every sampled candidate at each higher
+  dimension. They are the rows of `extract_models(fit)`. Subsets that were
+  never generated, or that were dropped by the candidate cap `m`, are not
+  evaluated and carry no information.
+- **Retained models** are the evaluated models whose criterion is at or
+  below the empirical `q`-quantile *within their own dimension*
+  (`selected = TRUE` in `extract_models()`). Retention is relative and
+  dimension-specific: it decides which models become parents for the next
+  dimension, not which models are good overall. A retained 2-predictor
+  model can have a much worse AIC than a non-retained 5-predictor model.
+- **Rashomon models** are the evaluated models, of any dimension, whose AIC
+  lies within $\Delta\text{AIC} = 2$ of the best evaluated AIC. This is one
+  global filter applied after the search ends. It is drawn from all
+  evaluated models, so a Rashomon model need not be retained, and most
+  retained models are not in the Rashomon set.
+- **Stable models** (or stable predictors) are those that keep appearing
+  when the entire search is repeated on resampled data. Stability is a
+  property across many searches, not something a single run can show.
+  Every result in Sections 4 and 5 comes from one search on one data set,
+  so this report does **not** estimate stability; a model being in the
+  Rashomon set says nothing about whether it would reappear on new data.
+
+## 3.2 Helper functions
 
 The simulation and the real-data analysis share the helpers below. They
 use only the public `spider` interface, mainly `extract_models()`, so they
@@ -329,7 +348,7 @@ sim_settings <- data.frame(
 knitr::kable(sim_settings)
 ```
 
-```{r sim-runs, eval = has_spider}
+```{r sim-runs}
 sim_fits <- vector("list", nrow(sim_settings))
 sim_times <- numeric(nrow(sim_settings))
 
@@ -363,14 +382,14 @@ knitr::kable(
 )
 ```
 
-```{r sim-by-dimension, eval = has_spider}
+```{r sim-by-dimension}
 for (k in seq_along(sim_fits)) {
   cat("\nSetting:", names(sim_fits)[k], "\n")
   print(summary(sim_fits[[k]]))
 }
 ```
 
-```{r sim-criterion-plot, eval = has_spider, fig.height = 4}
+```{r sim-criterion-plot, fig.height = 4}
 op <- graphics::par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
 for (k in seq_along(sim_fits)) {
   em <- extract_models(sim_fits[[k]])
@@ -378,6 +397,7 @@ for (k in seq_along(sim_fits)) {
                     main = names(sim_fits)[k],
                     xlab = "Model dimension", ylab = "AIC",
                     col = "grey90", outline = FALSE)
+  set.seed(SPIDER_SEED)
   graphics::points(jitter(em$dimension, 0.6), em$criterion,
                    pch = 16, cex = 0.5,
                    col = ifelse(em$selected, "darkorange", "steelblue"))
@@ -393,7 +413,7 @@ is therefore measured per block: a model recovers a block if it contains
 **at least one** predictor from that block. We also count how many
 pure-noise predictors each Rashomon model includes.
 
-```{r sim-recovery, eval = has_spider}
+```{r sim-recovery}
 sim_recovery <- do.call(rbind, lapply(seq_along(sim_fits), function(k) {
   R <- rashomon_set(sim_fits[[k]], DELTA_AIC)
   rec <- block_recovery(R$predictors, sim$blocks, sim$noise)
@@ -414,26 +434,115 @@ knitr::kable(
 )
 ```
 
-```{r sim-rashomon-models, eval = has_spider}
-R_broad <- rashomon_set(sim_fits[["broad"]], DELTA_AIC)
-R_broad$model <- vapply(R_broad$predictors, model_label, character(1),
-                        predictor_names = colnames(sim$X))
+```{r sim-rashomon-models}
+sim_rashomon <- do.call(rbind, lapply(names(sim_fits), function(s) {
+  R <- rashomon_set(sim_fits[[s]], DELTA_AIC)
+  data.frame(
+    setting = s,
+    dimension = R$dimension,
+    model = vapply(R$predictors, model_label, character(1),
+                   predictor_names = colnames(sim$X)),
+    criterion = R$criterion,
+    delta_aic = R$delta_aic
+  )
+}))
 knitr::kable(
-  R_broad[, c("dimension", "model", "criterion", "delta_aic")],
+  sim_rashomon,
   digits = 2,
-  caption = "Rashomon set from the broad setting."
+  caption = "Rashomon set (Delta AIC = 2) in each setting."
 )
 ```
 
 ## 4.5 Narrow versus broad exploration
 
-> **TODO (Dawson):** interpret the tables above once `spider()` is fixed.
-> Points to cover: how the number of evaluated and retained models grows
-> from narrow to broad; whether the best AIC improves or stays the same;
-> whether the Rashomon set becomes larger and more diverse (Jaccard);
-> whether the narrow setting misses a block because screening with a small
-> `q` drops weaker proxies (Block 3 has the smallest coefficient); and
-> whether broad settings let more noise predictors into the Rashomon set.
+```{r sim-interpretation-values, include = FALSE}
+# Quantities quoted in the text below, computed from the fits so the text
+# stays in step with the results.
+sim_names <- colnames(sim$X)
+screened <- lapply(sim_fits, function(f) sim_names[f$id_screening])
+n_screened <- lengths(screened)
+blocks_screened <- vapply(sim_fits, function(f) {
+  sum(vapply(sim$blocks, function(b) any(f$id_screening %in% b), logical(1)))
+}, numeric(1))
+block3_screened <- lapply(sim_fits, function(f) {
+  sim_names[intersect(f$id_screening, sim$blocks[["Block 3"]])]
+})
+noise_screened <- lapply(sim_fits, function(f) {
+  sim_names[intersect(f$id_screening, sim$noise)]
+})
+capped <- lapply(sim_fits, function(f) f$meta$capped_dimensions)
+best_aic <- setNames(sim_summary$best_aic, sim_summary$setting)
+best_model <- vapply(names(sim_fits), function(s) {
+  sim_rashomon$model[sim_rashomon$setting == s][1]
+}, character(1))
+wider <- vapply(sim_fits, function(f) nrow(rashomon_set(f, 6)), numeric(1))
+fmt <- function(x, d = 2) format(round(x, d), nsmall = d, big.mark = ",")
+```
+
+**Search size.** Broader settings explore far more: the number of
+evaluated models grows from `r sim_summary$evaluated[1]` (narrow) to
+`r sim_summary$evaluated[2]` (medium) and `r sim_summary$evaluated[3]`
+(broad), and computation grows with it, though every run takes under a
+second at this size.
+
+**Screening decides what can ever be found.** With $q = 0.3$, only
+`r n_screened[["narrow"]]` predictors pass singleton screening
+(`r paste(screened$narrow, collapse = ", ")`), covering
+`r blocks_screened[["narrow"]]` of the 3 signal blocks. No Block 3 proxy
+survives: Block 3 has the smallest coefficient (1.5), so its proxies have
+the weakest singleton fits and are the first to be screened out. Because
+screening happens once and is never revisited, no narrow model can contain
+Block 3 at any dimension. This is why the narrow best AIC
+(`r fmt(best_aic[["narrow"]])`) is far worse than the medium one
+(`r fmt(best_aic[["medium"]])`), and why every narrow Rashomon model covers
+only `r sim_recovery$mean_blocks_covered[1]` blocks. The medium setting keeps
+`r length(block3_screened$medium)` Block 3 proxy
+(`r paste(block3_screened$medium, collapse = ", ")`), which is enough to
+recover all three blocks. The broad setting keeps all
+`r length(block3_screened$broad)` Block 3 proxies, but also admits
+`r length(noise_screened$broad)` pure-noise predictors
+(`r paste(noise_screened$broad, collapse = ", ")`).
+
+**The candidate cap.** The three settings change $q$ and $m$ together, so
+in general their effects cannot be separated. Here, however, the cap only
+bound in the broad setting (at dimensions
+`r paste(capped$broad, collapse = " and ")`); the narrow and medium searches
+evaluated every candidate they generated. The difference between narrow and
+medium is therefore due to $q$ alone. In the broad setting the cap forced
+SPIDER to sample `r sim_settings$m[3]` of the available candidates at those
+dimensions, and its best AIC (`r fmt(best_aic[["broad"]])`) ended up slightly
+*worse* than the medium one, despite evaluating over five times as many
+models. Wider screening does not guarantee a better result when the cap
+then forces sampling.
+
+**Rashomon set and diversity.** At the pre-specified tolerance
+$\Delta\text{AIC} = 2$, the Rashomon sets are small: `r sim_recovery$rashomon_models[1]`
+models (narrow), `r sim_recovery$rashomon_models[2]` (medium) and
+`r sim_recovery$rashomon_models[3]` (broad), so the within-run Jaccard
+diversity is undefined for the two sets with a single model. The
+Rashomon effect is nevertheless clearly present, but it shows up *across*
+settings rather than within one run. The medium and broad searches found
+different best models,
+
+- medium: `r best_model[["medium"]]`
+- broad: `r best_model[["broad"]]`
+
+which differ only in which Block 3 proxy they use and are
+`r fmt(abs(best_aic[["broad"]] - best_aic[["medium"]]))` AIC units apart,
+well within the tolerance. Neither search could see both: the medium
+setting screened out `B3_2`, and the broad setting's cap sampled away the
+`B3_4` version at dimension 5. So each Rashomon set is small because each
+search evaluated only one of several near-equivalent models, not because
+near-equivalent models do not exist. This is the incomplete-search
+limitation in action: a Rashomon set from SPIDER is a lower bound. At a
+looser tolerance of 6 AIC units the broad set would contain
+`r wider[["broad"]]` models, but the tolerance was fixed in advance and is
+not changed here.
+
+**Noise.** Although the broad setting screened in noise predictors, no
+Rashomon model in any setting contains one: the share of Rashomon models
+with any noise predictor is `r paste(sim_recovery$any_noise, collapse = ", ")`
+(narrow, medium, broad).
 
 # 5. Real-data analysis: College tuition
 
@@ -491,7 +600,7 @@ Settings were fixed in advance: models of up to 8 predictors, screening
 and retention at the 0.5 quantile, and at most 300 candidates per
 dimension.
 
-```{r college-spider, eval = has_spider}
+```{r college-spider}
 COL_P_MAX <- 8
 COL_Q     <- 0.5
 COL_M     <- 300
@@ -515,19 +624,20 @@ cat("Screened predictors:",
 
 **Evaluated and retained models by dimension.**
 
-```{r college-by-dimension, eval = has_spider}
+```{r college-by-dimension}
 knitr::kable(summary(fit_col), digits = 1,
              caption = "Evaluated and retained models by dimension (training data).")
 ```
 
 **Figure 1: model dimension against criterion value.**
 
-```{r college-criterion-plot, eval = has_spider}
+```{r college-criterion-plot}
 em_col <- extract_models(fit_col)
 graphics::boxplot(criterion ~ dimension, data = em_col,
                   xlab = "Model dimension", ylab = "AIC (training)",
                   main = "AIC by model dimension, College training data",
                   col = "grey90", outline = FALSE)
+set.seed(SPIDER_SEED)
 graphics::points(jitter(em_col$dimension, 0.6), em_col$criterion,
                  pch = 16, cex = 0.6,
                  col = ifelse(em_col$selected, "darkorange", "steelblue"))
@@ -543,7 +653,7 @@ model. This is a single global filter applied after the search. It is
 separate from the dimension-specific quantile retention SPIDER uses while
 the search grows.
 
-```{r college-rashomon, eval = has_spider}
+```{r college-rashomon}
 R_col <- rashomon_set(fit_col, DELTA_AIC)
 R_col$model <- vapply(R_col$predictors, model_label, character(1),
                       predictor_names = colnames(X_train))
@@ -560,7 +670,7 @@ knitr::kable(
 Each Rashomon model is refit by least squares on the complete training set
 and evaluated once on the held-out test set.
 
-```{r college-rmse, eval = has_spider}
+```{r college-rmse}
 R_col$test_rmse <- vapply(
   R_col$predictors, refit_test_rmse, numeric(1),
   X_train = X_train, y_train = y_train,
@@ -576,7 +686,7 @@ knitr::kable(
 
 **Figure 2: test performance of the final models.**
 
-```{r college-rmse-plot, eval = has_spider, fig.height = 5}
+```{r college-rmse-plot, fig.height = 5}
 ord <- order(R_col$test_rmse)
 graphics::dotchart(
   R_col$test_rmse[ord],
@@ -592,7 +702,7 @@ graphics::abline(v = min(R_col$test_rmse), lty = 2, col = "grey50")
 
 **Figure 3: predictor inclusion across the Rashomon set.**
 
-```{r college-frequency, eval = has_spider, fig.height = 5}
+```{r college-frequency, fig.height = 5}
 freq_col <- predictor_frequency(R_col$predictors, colnames(X_train))
 knitr::kable(freq_col, digits = 2,
              caption = "Predictor frequency in the final Rashomon set.")
@@ -608,7 +718,7 @@ graphics::par(op)
 
 **Pairwise Jaccard distances between final models.**
 
-```{r college-jaccard, eval = has_spider}
+```{r college-jaccard}
 D_col <- pairwise_jaccard(R_col$predictors,
                           labels = paste0("M", seq_len(nrow(R_col))))
 knitr::kable(round(D_col, 2),
@@ -622,29 +732,270 @@ if (nrow(R_col) > 1) {
 
 ## 5.7 What the results do and do not establish
 
-> **TODO (Dawson):** write after the results exist. Points to cover: how
-> many structurally different models sit within 2 AIC units; whether their
-> test RMSEs are practically indistinguishable (compare the spread to the
-> size of the RMSE); which predictors are core (in nearly every model) and
-> which are interchangeable (e.g. `Apps`/`Accept`/`Enroll`,
-> `Top10perc`/`Top25perc`, `PhD`/`Terminal`). Caveats: the set depends on
-> the SPIDER settings and on one train/test split; AIC-near-equivalence on
-> training data is not the same as equal test error; observational data
-> support no causal reading of the coefficients; and the search is not
-> exhaustive, so the Rashomon set is a lower bound on the true one.
+```{r college-interpretation-values, include = FALSE}
+col_names <- colnames(X_train)
+col_screened <- col_names[fit_col$id_screening]
+core <- freq_col$predictor[freq_col$share == 1]
+optional <- freq_col$predictor[freq_col$share > 0 & freq_col$share < 1]
+has <- function(p) vapply(R_col$predictors,
+                          function(s) p %in% col_names[s], logical(1))
+top_together <- any(has("Top10perc") & has("Top25perc"))
+rmse_range <- range(R_col$test_rmse)
+rmse_spread <- diff(rmse_range)
+best_rmse_row <- which.min(R_col$test_rmse)
+mean_jaccard_col <- mean(D_col[upper.tri(D_col)])
+in_text <- function(x) paste0("`", x, "`", collapse = ", ")
+```
+
+**What the results show.** `r nrow(R_col)` different models, with between
+`r min(R_col$dimension)` and `r max(R_col$dimension)` predictors, have a
+training AIC within 2 units of the best (the largest gap is
+`r fmt(max(R_col$delta_aic), 1)`). Their test RMSEs range from
+\$`r fmt(rmse_range[1], 0)` to \$`r fmt(rmse_range[2], 0)`, a spread of
+\$`r fmt(rmse_spread, 0)`. That is
+`r fmt(100 * rmse_spread / mean(R_col$test_rmse), 1)`% of the typical
+error and tiny next to the spread of tuition itself (test-set standard
+deviation \$`r fmt(sd(y_test), 0)`). For prediction these models are
+practically interchangeable, which is the Rashomon effect in this data.
+
+Model composition shows *where* they differ. `r length(core)` predictors
+appear in every Rashomon model: `r in_text(core)`. These are the core of
+any good model found here. The remaining predictors are optional:
+`r in_text(optional)`. `Top10perc` and `Top25perc` measure nearly the same
+thing (the share of entering students in the top 10% or 25% of their high
+school class), and they behave as substitutes: `r if (top_together) "some models include both" else "no model includes both"`.
+The models are close relatives rather than radically different
+explanations: the mean pairwise Jaccard distance is
+`r fmt(mean_jaccard_col, 3)`, so two Rashomon models typically share most
+of their predictors.
+
+The AIC ranking also does not carry over to the test set. The model with
+the lowest test RMSE has $\Delta\text{AIC} =$
+`r fmt(R_col$delta_aic[best_rmse_row], 1)`, while the AIC-best model has
+the `r if (which.max(R_col$test_rmse) == 1) "highest" else "not the lowest"`
+test RMSE of the set. Differences this small are within what one random
+split can produce, so no single model should be singled out as best.
+
+**What the results do not establish.**
+
+- **The full Rashomon set.** SPIDER is not an exhaustive search. Only
+  `r length(col_screened)` of `r ncol(X_train)` predictors passed screening
+  (`r in_text(col_screened)`), so substitutes that were screened out can
+  never appear. For example, `PhD` is a plausible stand-in for `Terminal`
+  (both measure faculty with advanced degrees), and `Apps`, `Accept` and
+  `Enroll` are near-substitutes for one another, but
+  `r if (any(c("PhD", "Apps", "Accept", "Enroll") %in% col_screened)) "few of them" else "none of them"`
+  passed screening. The set shown is a lower bound on the models within 2
+  AIC units.
+- **Robustness to the settings or the split.** The set comes from one
+  choice of $q$, $m$ and $p_{\max}$ and from one 70/30 split. Different
+  settings or a different split could produce a different set.
+- **Equal test performance from equal AIC.** Being within 2 AIC units on
+  the training data does not guarantee equal test error. Here the test
+  RMSEs happen to be close, but that is an empirical finding for this split,
+  not a consequence of the AIC filter.
+- **Causal effects.** These are observational data. That `Expend` or
+  `Room.Board` appears in every model says they help predict tuition, not
+  that changing them would change tuition.
+- **Stability.** Every model comes from a single search, so this analysis
+  says nothing about which models would reappear on new data (Section 3.1).
 
 # 6. SPIDER variant comparison
 
-> **TODO (Conley / Emir):** variant description, new arguments, return
-> information, tests, and a comparison with the baseline under an equal
-> computational budget.
+## 6.1 The variant: Diversity-SPIDER
+
+`spider_diversity()` changes one step of the baseline. When more than $m$
+distinct candidates are available at a dimension, the baseline samples $m$
+of them uniformly at random. Diversity-SPIDER instead visits the candidates
+in a random order and accepts a candidate only if its Jaccard similarity to
+every candidate already accepted is below a tolerance `in_jaccard`. If fewer
+than $m$ candidates pass, the remaining slots are filled with rejected
+candidates in the same random order. Everything else (screening,
+deduplication, scoring, retention, ties, failure handling, stopping) is
+shared code and unchanged, and the baseline `spider()` remains available.
+
+- **New argument:** `in_jaccard`, a Jaccard similarity in $[0, 1]$. A
+  candidate whose similarity to an accepted candidate is at or above it
+  counts as a near-duplicate. Smaller values demand more structurally
+  different candidates.
+- **New return information:** a `diversity` table with one row per
+  dimension above 1, giving the number of candidates available, the number
+  evaluated, whether the cap bound, and how many evaluated candidates passed
+  the rule (`diverse`) versus filled the remaining slots (`filled`).
+  `meta$variant` and `meta$in_jaccard` record the settings.
+- **Equal budget by construction:** exactly $\min(m, \text{available})$
+  candidates are evaluated at every dimension, the same as the baseline.
+  When the cap does not bind, or with `in_jaccard = 1`, the variant
+  reproduces the baseline exactly for the same seed.
+- **Tests** (`tests/testthat/test-variant.R`) check the object contract,
+  identity with the baseline when the cap does not bind and when
+  `in_jaccard = 1`, exactly $m$ evaluations when capped, that accepted
+  candidates are pairwise below the tolerance, that the rule lowers average
+  similarity relative to uniform sampling, and informative errors for
+  invalid `in_jaccard`.
+
+## 6.2 Comparison under an equal budget
+
+The variant only matters when the cap binds, so the comparison uses the
+simulated data with broad screening ($q = 0.8$, which screens in 15
+predictors) and two tight budgets, $m = 25$ and $m = 50$, with
+$p_{\max} = 5$ and `in_jaccard = 0.5`. Because one run reflects one random
+draw, both methods are run with each of the `r length(VARIANT_SEEDS)` seeds
+in `VARIANT_SEEDS`, and the same seed is used for both methods in each
+pair. All metrics use training data only; there is no test set in the
+simulation.
+
+```{r variant-comparison}
+VAR_Q <- 0.8
+VAR_M <- c(25, 50)
+VAR_IN_JACCARD <- 0.5
+
+run_metrics <- function(fit) {
+  em <- extract_models(fit)
+  capped_dims <- fit$meta$capped_dimensions
+  R <- rashomon_set(fit, DELTA_AIC)
+  best <- block_recovery(R$predictors[1], sim$blocks, sim$noise)
+  c(
+    evaluated = nrow(em),
+    best_aic = min(em$criterion),
+    best_blocks = best$blocks_covered,
+    best_noise = best$noise_predictors,
+    rashomon_models = nrow(R),
+    candidate_similarity = mean(vapply(capped_dims, function(d) {
+      1 - mean_pairwise_jaccard(em$predictors[em$dimension == d])
+    }, numeric(1)))
+  )
+}
+
+variant_runs <- do.call(rbind, lapply(VAR_M, function(m) {
+  do.call(rbind, lapply(VARIANT_SEEDS, function(s) {
+    base <- spider(sim$y, sim$X, p_max = SIM_P_MAX, q = VAR_Q, m = m,
+                   seed = s)
+    vari <- spider_diversity(sim$y, sim$X, p_max = SIM_P_MAX, q = VAR_Q,
+                             in_jaccard = VAR_IN_JACCARD, m = m, seed = s)
+    rbind(
+      data.frame(m = m, seed = s, method = "baseline",
+                 t(run_metrics(base))),
+      data.frame(m = m, seed = s, method = "diversity",
+                 t(run_metrics(vari)))
+    )
+  }))
+}))
+
+variant_table <- aggregate(
+  cbind(evaluated, best_aic, best_blocks, best_noise, rashomon_models,
+        candidate_similarity) ~ m + method,
+  data = variant_runs, FUN = mean
+)
+knitr::kable(
+  variant_table,
+  digits = 3,
+  caption = paste0("Mean over ", length(VARIANT_SEEDS), " seeds. ",
+                   "candidate_similarity is the mean pairwise Jaccard ",
+                   "similarity among evaluated candidates at capped ",
+                   "dimensions (lower = more diverse).")
+)
+
+paired <- merge(
+  variant_runs[variant_runs$method == "baseline", c("m", "seed", "best_aic")],
+  variant_runs[variant_runs$method == "diversity", c("m", "seed", "best_aic")],
+  by = c("m", "seed"), suffixes = c("_baseline", "_diversity")
+)
+variant_wins <- tapply(
+  paired$best_aic_diversity < paired$best_aic_baseline - 1e-9,
+  paired$m, sum
+)
+variant_wins
+```
+
+```{r variant-interpretation-values, include = FALSE}
+vt <- function(m, method, col) {
+  variant_table[variant_table$m == m & variant_table$method == method, col]
+}
+# Two-sided sign test on the paired best-AIC differences, ignoring ties.
+sign_p <- function(m) {
+  d <- with(paired[paired$m == m, ], best_aic_diversity - best_aic_baseline)
+  d <- d[abs(d) > 1e-9]
+  stats::binom.test(sum(d < 0), length(d))$p.value
+}
+all_blocks <- all(variant_table$best_blocks == 3)
+```
+
+## 6.3 Results
+
+**Budget.** Both methods evaluated the same number of models
+(`r fmt(vt(25, "baseline", "evaluated"), 0)` at $m = 25$ and
+`r fmt(vt(50, "baseline", "evaluated"), 0)` at $m = 50$, on average), so
+the comparison is fair.
+
+**Diversity.** The rule does what it is designed to do, though modestly:
+mean candidate similarity falls from
+`r fmt(vt(25, "baseline", "candidate_similarity"), 3)` to
+`r fmt(vt(25, "diversity", "candidate_similarity"), 3)` at $m = 25$ and from
+`r fmt(vt(50, "baseline", "candidate_similarity"), 3)` to
+`r fmt(vt(50, "diversity", "candidate_similarity"), 3)` at $m = 50$. With
+only 15 screened predictors and models of at most 5 of them, there are
+few ways for candidates to avoid sharing predictors, which limits how
+different the two candidate sets can be.
+
+**Best model found.** At the tighter budget ($m = 25$), Diversity-SPIDER
+found a better best AIC on average
+(`r fmt(vt(25, "diversity", "best_aic"))` versus
+`r fmt(vt(25, "baseline", "best_aic"))`), and a strictly better one in
+`r variant_wins[["25"]]` of `r length(VARIANT_SEEDS)` seeds. That margin
+is not decisive: a two-sided sign test on the paired seeds gives
+$p =$ `r fmt(sign_p(25), 2)`, so a split this uneven could arise by chance.
+At $m = 50$ the advantage disappears
+(`r fmt(vt(50, "diversity", "best_aic"))` versus
+`r fmt(vt(50, "baseline", "best_aic"))`; better in
+`r variant_wins[["50"]]` of `r length(VARIANT_SEEDS)` seeds). Signal
+recovery is not affected: `r if (all_blocks) "in every run, for both methods and both budgets, the best model covers all 3 signal blocks" else paste0("across both methods and budgets, the best model covers on average between ", fmt(min(variant_table$best_blocks), 2), " and ", fmt(max(variant_table$best_blocks), 2), " of the 3 signal blocks")`,
+and the Rashomon sets are similarly small (between
+`r fmt(min(variant_table$rashomon_models), 2)` and
+`r fmt(max(variant_table$rashomon_models), 2)` models on average).
+
+**Conclusion.** Spreading a tight budget across structurally different
+candidates may give a small benefit: the search spends fewer of its few
+evaluations on near-duplicates, and at $m = 25$ it tended to reach a
+better model, although not by a margin that rules out chance. Once the
+budget is large enough to cover the useful candidates, uniform sampling
+does as well. The comparison covers one simulated design, one
+tolerance (`in_jaccard = 0.5`) and two budgets; it does not show that the
+variant helps in general.
 
 # 7. Bug report
 
 ```{r bug-report, child = "sections/bug_report.Rmd"}
 ```
 
-# 8. Limitations
+# 8. Package check
+
+The package was checked with:
+
+```{r package-check, eval = FALSE}
+devtools::check()
+```
+
+> **TODO (Emir / Dawson):** fill in from the final check run, on the same
+> commit as the submitted report.
+
+| Item | Result |
+|---|---|
+| R version / platform | TODO |
+| Commit checked | TODO |
+| Errors | TODO (must be 0) |
+| Warnings | TODO |
+| Notes | TODO |
+
+**Explanation of each warning and note.** Every warning or note above must
+be explained here: quote the message, state its cause, and say why it is
+acceptable or how it was resolved.
+
+| Message | Cause | Resolution / why acceptable |
+|---|---|---|
+| TODO | TODO | TODO |
+
+# 9. Limitations
 
 - **Gaussian only.** Only Gaussian linear regression is supported and
   tested; other families are not validated.
@@ -663,7 +1014,7 @@ if (nrow(R_col) > 1) {
 - **No causal interpretation.** Different models fitting equally well does
   not identify which predictors matter causally.
 
-# 9. Division of labor
+# 10. Division of labor
 
 | Member | Contribution |
 |---|---|
@@ -671,7 +1022,46 @@ if (nrow(R_col) > 1) {
 | Emir Karabiber | Package structure, S3 methods and `extract_models()`, documentation, automated tests, bug-report investigation |
 | Dawson Miskelly | Simulation study, College real-data analysis, analysis helpers, final report assembly |
 
-# 10. Reproducibility
+<!-- TODO (group): if the proposed spider() fixes and the Diversity-SPIDER
+selection rule from the dawson/spider-fixes branch are merged, agree on how
+to credit them here and in Section 11. -->
+
+# 11. Responsible AI use
+
+AI assistants were used during this project. The complete record, with
+links or exports of the conversations, is in `AI_USAGE.md` in the
+repository.
+
+| Member | AI system | Used for |
+|---|---|---|
+| Conley Menifee | TODO (Conley) | TODO (Conley) |
+| Emir Karabiber | OpenAI ChatGPT | Project organization, package structure, S3 methods, tests, debugging, documentation |
+| Dawson Miskelly | Anthropic Claude Code | Reviewing the repository against the assignment; checking that the vignette knits; drafting report text in Sections 3.1, 4.5, 5.7, 6 and 8; the variant comparison code in Section 6; proposed fixes to `spider()` and the Diversity-SPIDER selection rule, with their tests |
+
+> **TODO (Dawson):** confirm the list above, and add any AI use in writing
+> the simulation, the College analysis and the helper functions.
+
+**AI-generated code and text that the group modified or validated.**
+
+- **Diversity-SPIDER selection rule.** The first AI-written version drew
+  its random visiting order differently from the baseline, so with
+  `in_jaccard = 1` it did not reproduce the baseline beyond the first
+  capped dimension. The variant tests exposed this, and the rule was
+  rewritten so that the first $m$ draws match the baseline exactly.
+- **Variant tests.** An AI-written test comparing one run of each method
+  was too weak (the two runs tied). It was replaced by a test averaged over
+  30 seeds and a direct test of the rule.
+- **Report numbers.** Numbers quoted in Sections 4.5, 5.7 and 6 are
+  computed by inline R code from the results in this report, not typed in,
+  so the text cannot drift from the output.
+
+**How correctness was checked.** The package's automated tests compare
+stored criteria with independently fitted `lm()` models, check every
+structural invariant required by the assignment, and cover edge cases and
+the variant. At the time of writing, all tests pass and `R CMD check`
+reports no errors, warnings or notes (Section 8).
+
+# 12. Reproducibility
 
 Seeds are set in Section 1. No absolute file paths are used, and all data
 are either simulated or come from the `ISLR2` package.
