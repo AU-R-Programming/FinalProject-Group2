@@ -1,4 +1,3 @@
-#Base Function
 spider <- function(
     y,
     X,
@@ -10,17 +9,18 @@ spider <- function(
     seed = 123,
     quantile_type = 1
 ) {
-  
-  add_warnings_list <- character()
+  warnings_list <- character()
   errors_list <- character()
+  
   add_warning <- function(message) {
-    add_warnings_list <<- c(add_warnings_list, message)
+    warnings_list <<- c(warnings_list, message)
   }
   
   add_error <- function(message) {
     errors_list <<- c(errors_list, message)
   }
   
+  # --- Input validation ---
   if (!is.numeric(y) || !is.vector(y)) {
     add_error("'y' must be a numeric vector")
   }
@@ -29,26 +29,26 @@ spider <- function(
     add_error("'X' must be a numeric matrix")
   }
   
-  if (length(y) != nrow(X)) {
+  if (is.matrix(X) && length(y) != nrow(X)) {
     add_error("'y' must have the same number of observations as rows in X")
   }
   
-  if (nrow(X) == 0 || ncol(X) < 2) {
+  if (is.matrix(X) && (nrow(X) == 0 || ncol(X) < 2)) {
     add_error("'X' must have observations and at least two columns")
   }
   
   if (length(p_max) != 1 || !is.numeric(p_max) ||
       is.na(p_max) || !is.finite(p_max)) {
     add_error("'p_max' must be a finite numeric value")
-  }
-  
-  if (p_max != floor(p_max)) {
+  } else if (p_max != floor(p_max)) {
     p_max <- floor(p_max)
     add_warning("Decimal removed from argument 'p_max'")
   }
   
-  if (p_max < 2 || p_max > ncol(X)) {
-    add_error("'p_max' must be between 2 and ncol(X)")
+  if (length(p_max) == 1 && is.numeric(p_max) && is.finite(p_max) && is.matrix(X)) {
+    if (p_max < 2 || p_max > ncol(X)) {
+      add_error("'p_max' must be between 2 and ncol(X)")
+    }
   }
   
   if (!is.numeric(q) || length(q) != 1 ||
@@ -57,13 +57,13 @@ spider <- function(
   }
   
   if (is.null(m)) {
-    m <- 1000
-  }
-  
-  if (!is.numeric(m) || length(m) != 1 ||
-      is.na(m) || !is.finite(m) ||
-      m < 1 || floor(m) != m) {
+    m <- 1000L
+  } else if (!is.numeric(m) || length(m) != 1 ||
+             is.na(m) || !is.finite(m) ||
+             m < 1 || floor(m) != m) {
     add_error("'m' must be a positive integer")
+  } else {
+    m <- as.integer(m)
   }
   
   if (!is.function(eval_func)) {
@@ -81,9 +81,15 @@ spider <- function(
       quantile_type != floor(quantile_type) ||
       quantile_type < 1 || quantile_type > 9) {
     add_error("'quantile_type' must be an integer between 1 and 9")
+  } else {
+    quantile_type <- as.integer(quantile_type)
   }
   
+  if (length(errors_list) > 0) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  }
   
+  # --- Data cleaning ---
   complete <- complete.cases(y, X) &
     is.finite(y) &
     apply(X, 1, function(x) all(is.finite(x)))
@@ -111,27 +117,26 @@ spider <- function(
     add_error("'y' must contain at least two distinct values")
   }
   
-  # Set random seed for reproducibility if needed
+  if (length(errors_list) > 0) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  }
+  
   set.seed(seed)
   
-
-  
-  fit_model <- function(vars) {
-    
+  # --- Helper to fit and score a predictor index vector ---
+  fit_model_by_idx <- function(col_indices) {
+    vars <- colnames(X)[col_indices]
     data <- data.frame(
       y = y,
-      X[, vars, drop = FALSE],
+      X[, col_indices, drop = FALSE],
       check.names = FALSE
     )
     
     tryCatch(
-      
       withCallingHandlers({
-        
         if (identical(family, "gaussian")) {
           fit <- lm(y ~ ., data = data)
         } else {
-          
           fam <- if (is.character(family)) {
             switch(
               family,
@@ -143,7 +148,6 @@ spider <- function(
           } else {
             family
           }
-          
           fit <- glm(y ~ ., data = data, family = fam)
         }
         
@@ -155,221 +159,546 @@ spider <- function(
           stop("'eval_func' must return one finite numeric value")
         }
         
-        list(
-          model = vars,
-          score = as.numeric(score)
-        )
-        
+        as.numeric(score)
       },
-      
       warning = function(w) {
-        
         add_warning(
-          paste0(
-            "Model: ", paste(vars, collapse = " + "),
-            " | ", conditionMessage(w)
-          )
+          paste0("Model: ", paste(vars, collapse = " + "), " | ", conditionMessage(w))
         )
-        
         invokeRestart("muffleWarning")
       }),
-      
       error = function(e) {
-        
         add_error(
-          paste0(
-            "Model: ", paste(vars, collapse = " + "),
-            " | ", conditionMessage(e)
-          )
+          paste0("Model: ", paste(vars, collapse = " + "), " | ", conditionMessage(e))
         )
-        
-        NULL
+        NA_real_
       }
     )
   }
   
-
+  # --- Dimension 1: all singletons ---
+  p_total <- ncol(X)
+  all_singleton_idx <- seq_len(p_total)
+  singleton_scores <- vapply(all_singleton_idx, fit_model_by_idx, numeric(1))
   
-  singleton <- vector("list", ncol(X))
-  group <- vector("list", p_max)
-  
-  for (i in seq_len(ncol(X))) {
-    
-    singleton[[i]] <- fit_model(colnames(X)[i])
-    
+  if (any(is.na(singleton_scores))) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
   }
   
-  singleton_scores <- vapply(
-    singleton,
-    function(x) x$score,
-    numeric(1)
+  group <- list()
+  selected_group <- list()
+  criteria <- list()
+  thresholds <- numeric()
+  
+  group_1 <- matrix(as.integer(all_singleton_idx), ncol = 1L)
+  group[[1]] <- group_1
+  criteria[[1]] <- as.numeric(singleton_scores)
+  
+  thresh_1 <- as.numeric(
+    quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
   )
+  thresholds[1] <- thresh_1
   
-  names(singleton_scores) <- colnames(X)
+  retained_rows_1 <- which(criteria[[1]] <= thresh_1)
+  if (length(retained_rows_1) == 0) {
+    retained_rows_1 <- which.min(criteria[[1]])
+  }
   
-
-  ord <- order(singleton_scores)
+  sel_1 <- group_1[retained_rows_1, , drop = FALSE]
+  storage.mode(sel_1) <- "integer"
+  selected_group[[1]] <- sel_1
   
-  nretained <- max(
-    1,
-    round(q * ncol(X))
-  )
+  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
+  retained_pool <- sort(unique(unlist(parent_models)))
   
-  selected <- ord[seq_len(nretained)]
+  stopping_reason <- NULL
+  d <- 2L
   
-  singleton <- singleton[selected]
-  
-  singleton_scores <- singleton_scores[selected]
-  
-  retained_vars <- colnames(X)[selected]
-  
-  # Initial candidate models
-  model_new <- lapply(
-    retained_vars,
-    function(x) x
-  )
-  
-  names(model_new) <- retained_vars
-  
-
-  
-  selected_group <- vector("list", p_max)
-  
-  
-  selected_group[[1]] <- model_new
-  
-
-  
-  n <- length(model_new)
-  
-  d <- 2
-  
-  criteria <- numeric()
-  threshold <- numeric()
-  threshold[1] <- names(singleton_scores)[1]
-  
-  stopping_reason <- character()
-  
-  while (d <= p_max && length(model_new) > 0) {
+  # --- Higher dimensions: 2 .. p_max ---
+  while (d <= p_max && length(parent_models) > 0) {
+    candidates_list <- list()
     
-    new_models <- list()
-    
-    new_scores <- numeric()
-    
-    iterations <- 0
-    
-    
-    
-    for (i in retained_vars) {
-      
-      for (j in seq_along(model_new)) {
-        
-        # Stop if maximum number of models is reached
-        if (n >= m) {
-          break
+    for (p_idx in seq_along(parent_models)) {
+      base_cols <- parent_models[[p_idx]]
+      for (add_col in retained_pool) {
+        if (!(add_col %in% base_cols)) {
+          cand <- sort(as.integer(c(base_cols, add_col)))
+          candidates_list[[length(candidates_list) + 1L]] <- cand
         }
-        
-        current_vars <- model_new[[j]]
-        
-        # Avoid duplicate predictors
-        if (i %in% current_vars) {
-          next
-        }
-        
-        candidate <- c(current_vars, i)
-        
-        # Evaluate candidate model
-        result <- tryCatch(
-          fit_model(candidate),
-          error = function(e) NULL
-        )
-        
-        if (is.null(result)) {
-          next
-        }
-        
-        iterations <- iterations + 1
-        
-        new_models[[iterations]] <- candidate
-        
-        new_scores[iterations] <- result$score
-        
-        criteria[iterations] <- result$score
-        
-        n <- n + 1
-      }
-      
-      if (n >= m) {
-        stopping_reason <- "The maximum allowed number of models was reached"
-        break
       }
     }
     
-    # Stop if no valid models were generated
-    if (length(new_models) == 0) {
+    if (length(candidates_list) == 0) {
+      stopping_reason <- "No additional candidate models could be formed"
       break
     }
     
+    cand_keys <- vapply(candidates_list, paste, character(1), collapse = ",")
+    unique_order <- order(cand_keys)
+    candidates_list <- candidates_list[unique_order]
+    cand_keys <- cand_keys[unique_order]
     
-    ord <- order(new_scores)
+    keep_unique <- !duplicated(cand_keys)
+    candidates_list <- candidates_list[keep_unique]
     
-    new_models <- new_models[ord]
+    if (length(candidates_list) > m) {
+      sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
+      candidates_list <- candidates_list[sampled_idx]
+      stopping_reason <- paste0("Candidate cap m reached at dimension ", d)
+    }
     
-    new_scores <- new_scores[ord]
+    dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
+    valid_mask <- !is.na(dim_scores)
     
-    nretained <- max(
-      1,
-      round(q * length(new_models))
+    if (!any(valid_mask)) {
+      stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+    }
+    
+    candidates_list <- candidates_list[valid_mask]
+    dim_scores <- dim_scores[valid_mask]
+    
+    cand_matrix <- do.call(rbind, candidates_list)
+    storage.mode(cand_matrix) <- "integer"
+    
+    group[[d]] <- cand_matrix
+    criteria[[d]] <- as.numeric(dim_scores)
+    
+    thresh_d <- as.numeric(
+      quantile(criteria[[d]], probs = q, type = quantile_type, names = FALSE)
     )
+    thresholds[d] <- thresh_d
     
-    nretained <- min(
-      nretained,
-      length(new_models)
-    )
+    retained_rows_d <- which(criteria[[d]] <= thresh_d)
+    if (length(retained_rows_d) == 0) {
+      retained_rows_d <- which.min(criteria[[d]])
+    }
     
-    model_new <- new_models[seq_len(nretained)]
+    sel_d <- cand_matrix[retained_rows_d, , drop = FALSE]
+    storage.mode(sel_d) <- "integer"
+    selected_group[[d]] <- sel_d
     
-    # Store models of current dimension
-    selected_group[[d]] <- matrix(match(unlist(model_new),colnames(X)),ncol = d, byrow = T)
-    #unselected groups included
-    group[[d]] <- matrix(match(unlist(new_models), colnames(X)), ncol = d, byrow = T)
+    parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
+    retained_pool <- sort(unique(unlist(parent_models)))
     
-    #Works exclusively for decreasing measures like AIC
-    threshold[d] <- new_models[1]
-    d <- d + 1
+    d <- d + 1L
   }
-  #Presentation is in matrix form
-  selected_group[[1]] <- matrix(match(unlist(model_new), colnames(X))[1:max(1, round(q * ncol(X)))],ncol = 1, byrow = T)
-  group[[1]] <- which(colnames(X) %in% colnames(X))
   
-  names(selected_group) <- paste0(
-    "dimension_",
-    seq_len(p_max)
+  completed_depth <- length(group)
+  dim_names <- paste0("dimension_", seq_len(completed_depth))
+  names(group) <- dim_names
+  names(selected_group) <- dim_names
+  names(criteria) <- dim_names
+  
+  if (is.null(stopping_reason)) {
+    if (completed_depth >= p_max) {
+      stopping_reason <- "The maximum dimensions have been reached"
+    } else {
+      stopping_reason <- "No further models could be expanded"
+    }
+  }
+  
+  meta <- list(
+    Y = y,
+    X = X,
+    Family = family,
+    Criterion_Label = deparse(substitute(eval_func)),
+    quantile = q,
+    quantile_type = quantile_type,
+    candidate_cap = m,
+    seed_rule = seed,
+    completed_depth = completed_depth,
+    stopping_reason = stopping_reason,
+    warnings = warnings_list,
+    errors = errors_list
   )
   
-  
- #spider object
-  id_screening <- match(names(singleton_scores),colnames(X))
-  names(singleton_scores) <- NULL
-  
-  meta <- list(Y = y, X = X, Family = family, Criterion_Label = deparse(substitute(eval_func)) ,quantile_type = q, seed_rule = seed,
-               completed_depth = d -1, stopping_reason = stopping_reason, warnings = add_warnings_list, errors = errors_list)
-  
-  if(length(model_new) <= 0){
-    stopping_reason <- "All possible models have been created"
-  }
-  
-  if(d > p_max){
-    stopping_reason <- "The maximum dimensions have been reached"
-  }
-  spider <- list(id_screening = id_screening, group = group, selected_group = selected_group,
-                 criteria = c(singleton_scores, criteria), threshold = threshold, meta = meta)
+  spider <- list(
+    group = group,
+    selected_group = selected_group,
+    criteria = criteria,
+    thresholds = as.numeric(thresholds),
+    meta = meta
+  )
   class(spider) <- "spider"
-  #return(spider)
   
-  return(spider)
+  spider
 }
 
-
-#
-
+#Variant
+spider_diversity <- function(
+    y,
+    X,
+    p_max,
+    q,
+    in_jaccard,
+    m = NULL,
+    family = "gaussian",
+    eval_func = AIC,
+    seed = 123,
+    quantile_type = 1
+) {
+  warnings_list <- character()
+  errors_list <- character()
+  
+  add_warning <- function(message) {
+    warnings_list <<- c(warnings_list, message)
+  }
+  
+  add_error <- function(message) {
+    errors_list <<- c(errors_list, message)
+  }
+  
+  # --- Input validation ---
+  if (!is.numeric(in_jaccard) || length(in_jaccard) != 1L ||
+      is.na(in_jaccard) || !is.finite(in_jaccard) ||
+      in_jaccard < 0 || in_jaccard > 1) {
+    add_error("'in_jaccard' must be a single numeric value between 0 and 1")
+  }
+  
+  if (!is.numeric(y) || !is.vector(y)) {
+    add_error("'y' must be a numeric vector")
+  }
+  
+  if (!is.matrix(X) || !is.numeric(X)) {
+    add_error("'X' must be a numeric matrix")
+  }
+  
+  if (is.matrix(X) && length(y) != nrow(X)) {
+    add_error("'y' must have the same number of observations as rows in X")
+  }
+  
+  if (is.matrix(X) && (nrow(X) == 0 || ncol(X) < 2)) {
+    add_error("'X' must have observations and at least two columns")
+  }
+  
+  if (length(p_max) != 1 || !is.numeric(p_max) ||
+      is.na(p_max) || !is.finite(p_max)) {
+    add_error("'p_max' must be a finite numeric value")
+  } else if (p_max != floor(p_max)) {
+    p_max <- floor(p_max)
+    add_warning("Decimal removed from argument 'p_max'")
+  }
+  
+  if (length(p_max) == 1 && is.numeric(p_max) && is.finite(p_max) && is.matrix(X)) {
+    if (p_max < 2 || p_max > ncol(X)) {
+      add_error("'p_max' must be between 2 and ncol(X)")
+    }
+  }
+  
+  if (!is.numeric(q) || length(q) != 1 ||
+      is.na(q) || !is.finite(q) || q <= 0 || q >= 1) {
+    add_error("'q' must be a number between 0 and 1")
+  }
+  
+  if (is.null(m)) {
+    m <- 1000L
+  } else if (!is.numeric(m) || length(m) != 1 ||
+             is.na(m) || !is.finite(m) ||
+             m < 1 || floor(m) != m) {
+    add_error("'m' must be a positive integer")
+  } else {
+    m <- as.integer(m)
+  }
+  
+  if (!is.function(eval_func)) {
+    add_error("'eval_func' must be a function")
+  }
+  
+  if (!is.numeric(seed) || length(seed) != 1 ||
+      is.na(seed) || !is.finite(seed)) {
+    add_error("'seed' must be a finite number")
+  }
+  
+  if (!is.numeric(quantile_type) ||
+      length(quantile_type) != 1 ||
+      is.na(quantile_type) ||
+      quantile_type != floor(quantile_type) ||
+      quantile_type < 1 || quantile_type > 9) {
+    add_error("'quantile_type' must be an integer between 1 and 9")
+  } else {
+    quantile_type <- as.integer(quantile_type)
+  }
+  
+  if (length(errors_list) > 0) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  }
+  
+  # --- Data cleaning ---
+  complete <- complete.cases(y, X) &
+    is.finite(y) &
+    apply(X, 1, function(x) all(is.finite(x)))
+  
+  if (any(!complete)) {
+    add_warning("Rows containing missing or non-finite values removed")
+  }
+  
+  y <- y[complete]
+  X <- X[complete, , drop = FALSE]
+  
+  if (length(y) == 0) {
+    add_error("No complete observations available")
+  }
+  
+  if (is.null(colnames(X))) {
+    colnames(X) <- paste0("X", seq_len(ncol(X)))
+  }
+  
+  if (anyDuplicated(colnames(X))) {
+    add_error("Column names of X must be unique")
+  }
+  
+  if (length(unique(y)) < 2) {
+    add_error("'y' must contain at least two distinct values")
+  }
+  
+  if (length(errors_list) > 0) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  }
+  
+  set.seed(seed)
+  
+  # --- Helper to fit and score a predictor index vector ---
+  fit_model_by_idx <- function(col_indices) {
+    vars <- colnames(X)[col_indices]
+    data <- data.frame(
+      y = y,
+      X[, col_indices, drop = FALSE],
+      check.names = FALSE
+    )
+    
+    tryCatch(
+      withCallingHandlers({
+        if (identical(family, "gaussian")) {
+          fit <- lm(y ~ ., data = data)
+        } else {
+          fam <- if (is.character(family)) {
+            switch(
+              family,
+              binomial = binomial(),
+              poisson = poisson(),
+              Gamma = Gamma(),
+              stop("Unsupported family")
+            )
+          } else {
+            family
+          }
+          fit <- glm(y ~ ., data = data, family = fam)
+        }
+        
+        score <- eval_func(fit)
+        
+        if (length(score) != 1 ||
+            !is.numeric(score) ||
+            !is.finite(score)) {
+          stop("'eval_func' must return one finite numeric value")
+        }
+        
+        as.numeric(score)
+      },
+      warning = function(w) {
+        add_warning(
+          paste0("Model: ", paste(vars, collapse = " + "), " | ", conditionMessage(w))
+        )
+        invokeRestart("muffleWarning")
+      }),
+      error = function(e) {
+        add_error(
+          paste0("Model: ", paste(vars, collapse = " + "), " | ", conditionMessage(e))
+        )
+        NA_real_
+      }
+    )
+  }
+  
+  # --- Dimension 1: all singletons ---
+  p_total <- ncol(X)
+  all_singleton_idx <- seq_len(p_total)
+  singleton_scores <- vapply(all_singleton_idx, fit_model_by_idx, numeric(1))
+  
+  if (any(is.na(singleton_scores))) {
+    stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+  }
+  
+  group <- list()
+  selected_group <- list()
+  criteria <- list()
+  thresholds <- numeric()
+  
+  group_1 <- matrix(as.integer(all_singleton_idx), ncol = 1L)
+  group[[1]] <- group_1
+  criteria[[1]] <- as.numeric(singleton_scores)
+  
+  thresh_1 <- as.numeric(
+    quantile(criteria[[1]], probs = q, type = quantile_type, names = FALSE)
+  )
+  thresholds[1] <- thresh_1
+  
+  retained_rows_1 <- which(criteria[[1]] <= thresh_1)
+  if (length(retained_rows_1) == 0) {
+    retained_rows_1 <- which.min(criteria[[1]])
+  }
+  
+  sel_1 <- group_1[retained_rows_1, , drop = FALSE]
+  storage.mode(sel_1) <- "integer"
+  selected_group[[1]] <- sel_1
+  
+  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
+  retained_pool <- sort(unique(unlist(parent_models)))
+  
+  stopping_reason <- NULL
+  d <- 2L
+  
+  # --- Higher dimensions: 2 .. p_max ---
+  while (d <= p_max && length(parent_models) > 0) {
+    candidates_list <- list()
+    
+    for (p_idx in seq_along(parent_models)) {
+      base_cols <- parent_models[[p_idx]]
+      for (add_col in retained_pool) {
+        if (!(add_col %in% base_cols)) {
+          cand <- sort(as.integer(c(base_cols, add_col)))
+          candidates_list[[length(candidates_list) + 1L]] <- cand
+        }
+      }
+    }
+    
+    if (length(candidates_list) == 0) {
+      stopping_reason <- "No additional candidate models could be formed"
+      break
+    }
+    
+    cand_keys <- vapply(candidates_list, paste, character(1), collapse = ",")
+    unique_order <- order(cand_keys)
+    candidates_list <- candidates_list[unique_order]
+    cand_keys <- cand_keys[unique_order]
+    
+    keep_unique <- !duplicated(cand_keys)
+    candidates_list <- candidates_list[keep_unique]
+    
+    if (length(candidates_list) > m) {
+      sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
+      candidates_list <- candidates_list[sampled_idx]
+      stopping_reason <- paste0("Candidate cap m reached at dimension ", d)
+    }
+    
+    dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
+    valid_mask <- !is.na(dim_scores)
+    
+    if (!any(valid_mask)) {
+      stop(paste(errors_list, collapse = "\n"), call. = FALSE)
+    }
+    
+    candidates_list <- candidates_list[valid_mask]
+    dim_scores <- dim_scores[valid_mask]
+    
+    cand_matrix <- do.call(rbind, candidates_list)
+    storage.mode(cand_matrix) <- "integer"
+    
+    group[[d]] <- cand_matrix
+    criteria[[d]] <- as.numeric(dim_scores)
+    
+    thresh_d <- as.numeric(
+      quantile(criteria[[d]], probs = q, type = quantile_type, names = FALSE)
+    )
+    thresholds[d] <- thresh_d
+    
+    retained_rows_d <- which(criteria[[d]] <= thresh_d)
+    if (length(retained_rows_d) == 0) {
+      retained_rows_d <- which.min(criteria[[d]])
+    }
+    
+    sel_d <- cand_matrix[retained_rows_d, , drop = FALSE]
+    storage.mode(sel_d) <- "integer"
+    selected_group[[d]] <- sel_d
+    
+    parent_models <- lapply(seq_len(nrow(sel_d)), function(r) as.integer(sel_d[r, ]))
+    retained_pool <- sort(unique(unlist(parent_models)))
+    
+    d <- d + 1L
+  }
+  
+  completed_depth <- length(group)
+  dim_names <- paste0("dimension_", seq_len(completed_depth))
+  names(group) <- dim_names
+  names(selected_group) <- dim_names
+  names(criteria) <- dim_names
+  
+  if (is.null(stopping_reason)) {
+    if (completed_depth >= p_max) {
+      stopping_reason <- "The maximum dimensions have been reached"
+    } else {
+      stopping_reason <- "No further models could be expanded"
+    }
+  }
+  jaccard <- function(a, b) {
+    intersection <- length(intersect(a, b))
+    union_len <- length(a) + length(b) - intersection
+    if (union_len == 0L) return(0)
+    intersection / union_len
+  }
+  
+  too_similar <- vector("list", length(selected_group))
+  
+  for (e in seq_along(selected_group)) {
+    mat_e <- selected_group[[e]]
+    storage.mode(mat_e) <- "integer"
+    selected_group[[e]] <- mat_e
+    
+    n_rows <- nrow(mat_e)
+    sim_flags <- logical(n_rows)
+    
+    if (n_rows > 1L) {
+      kept_rows <- 1L
+      
+      for (i in 2:n_rows) {
+        cand_row <- mat_e[i, ]
+        is_redundant <- FALSE
+        
+        for (k in kept_rows) {
+          if (jaccard(cand_row, mat_e[k, ]) >= in_jaccard) {
+            is_redundant <- TRUE
+            break
+          }
+        }
+        
+        if (is_redundant) {
+          sim_flags[i] <- TRUE
+        } else {
+          kept_rows <- c(kept_rows, i)
+        }
+      }
+    }
+    
+    too_similar[[e]] <- sim_flags
+  }
+  
+  names(selected_group) <- dim_names
+  names(too_similar) <- dim_names
+  meta <- list(
+    Y = y,
+    X = X,
+    Family = family,
+    Criterion_Label = deparse(substitute(eval_func)),
+    quantile = q,
+    quantile_type = quantile_type,
+    candidate_cap = m,
+    seed_rule = seed,
+    completed_depth = completed_depth,
+    stopping_reason = stopping_reason,
+    warnings = warnings_list,
+    errors = errors_list
+  )
+  
+  spider <- list(
+    group = group,
+    selected_group = na.omit(selected_group),
+    criteria = criteria,
+    thresholds = as.numeric(thresholds),
+    meta = meta,
+    too_similar = too_similar
+  )
+  class(spider) <- "spider"
+  
+  
+  spider
+}
