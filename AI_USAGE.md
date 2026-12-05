@@ -240,6 +240,48 @@ The problematic example was replaced with a runnable mock-object example.
 
 These preliminary checks excluded automated tests, vignettes, and the package manual. Therefore, they do not constitute final verification of the complete SPIDER package.
 
+### Final Package Integration and Validation
+
+Date: December 4, 2026
+
+AI system: OpenAI ChatGPT
+
+ChatGPT assisted with planning the final package validation procedure, including repository inspection, automated testing, manual integration testing, and package checks.
+
+The completed package was independently tested in RStudio after synchronizing with the main GitHub branch.
+
+All five automated test suites completed successfully, including baseline, invariant, edge-case, S3 method, and diversity variant tests.
+
+A reproducible manual baseline test using 200 observations, 12 predictors, and seed 123 produced:
+
+- Completed dimensions: 4
+- Screened predictors: 10
+- Evaluated models: 72
+- Retained models: 58
+- Recorded warnings: 0
+- Recorded errors: 0
+
+The printed output, summary statistics, extracted models, visualization, and returned object structure were inspected.
+
+The final package check was executed using:
+
+```r
+devtools::check(
+  document = TRUE,
+  vignettes = TRUE,
+  args = "--no-manual"
+)
+```
+
+Results:
+
+- Errors: 0
+- Warnings: 0
+- Notes: 0
+- Check duration: 22.2 seconds
+
+Package installation, documentation examples, automated tests, dependency checks, and vignette rebuilding all completed successfully. The PDF reference manual was excluded from the check.
+
 ### 3.3. Dawson Miskelly
 
 **AI systems used:**
@@ -415,16 +457,52 @@ Additional external sources, code attribution, and applicable license informatio
 
 ## 7. Final Validation Status
 
-At the time of this documentation update, the package infrastructure, S3 methods, model extraction, automated method tests, and preliminary package installation had been developed and validated.
+The integrated SPIDER package was independently tested
+after synchronizing with the main GitHub branch.
 
-The following remain subject to final group verification:
+### Automated Testing
 
-- Integrated baseline algorithm.
-- SPIDER variant implementation.
-- Complete automated test suite.
-- Final package check.
-- Simulation and real-data analyses.
-- Final HTML report.
-- Installation from the public GitHub repository.
+- Passed assertions: 573
+- Failed assertions: 0
+- Errors: 0
+- Warnings: 0
+- Skipped assertions: 0
 
-Final verification results should be recorded before submission.
+The automated tests cover the baseline algorithm, edge cases,
+structural invariants, S3 methods, model extraction, and the
+diversity variant.
+
+### Manual Integration Testing
+
+Both the baseline and diversity variant were executed using
+reproducible synthetic data containing 200 observations
+and 12 predictors.
+
+The baseline evaluated 72 models and retained 58 models.
+
+The diversity variant, using a Jaccard similarity tolerance
+of 0.5, evaluated 72 models and retained 38 models.
+
+Both searches completed four model dimensions and returned
+objects of class spider.
+
+### Package Check
+
+The integrated package was checked using:
+
+    devtools::check(
+      document = TRUE,
+      vignettes = TRUE,
+      args = "--no-manual"
+    )
+
+Results:
+
+- Errors: 0
+- Warnings: 0
+- Notes: 0
+
+Package installation, documentation examples, automated
+tests, and vignette rebuilding completed successfully.
+
+The PDF reference manual was excluded from this check.

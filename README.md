@@ -18,7 +18,7 @@ This project is developed as part of the R Programming for Data Science course a
 
 ## Installation
 
-Once development is complete and the repository is publicly available, the package can be installed using:
+The SPIDER R package can be installed directly from the project's GitHub repository using:
 
 ```r
 install.packages("remotes")
@@ -28,9 +28,9 @@ remotes::install_github(
 )
 ```
 
-## Planned Usage
+## Usage
 
-The following example illustrates the intended package interface. It will be verified against the completed implementation before submission.
+The following example demonstrates the baseline SPIDER algorithm and its associated model-search methods.
 
 ```r
 library(spider)
@@ -76,7 +76,23 @@ extract_models(result)
 
 ## Project Status
 
-The package is currently under development. Functionality, documentation, examples and statistical analyses will be verified before the final submission.
+The package implements the baseline SPIDER algorithm and a
+Jaccard-based diversity variant.
+
+The integrated package was validated through 573 automated
+assertions, with no failures, errors, warnings, or skipped
+assertions.
+
+The package check completed with:
+
+- 0 errors
+- 0 warnings
+- 0 notes
+
+The final project report includes reproducible simulation and
+real-data analyses, a comparison of the baseline and diversity
+variant, a documented bug investigation, and an explanation
+of implementation limitations.
 
 ## License
 
