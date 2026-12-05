@@ -12,7 +12,7 @@ AI assistance was used to support project organization, software development, de
 |---|---|---|---|
 | Emir Karabiber | OpenAI ChatGPT | Project organization, package engineering, implementation, testing, debugging, and documentation | [Emir OpenAI ChatGPT Export](https://chatgpt.com/share/6b1324a7-46c8-83e9-bbf2-85fe76b7f6c7)|
 | Conley Menifee | To be completed by Conley | Pending | Pending |
-| Dawson Miskelly | Claude Code (Anthropic); others to be completed by Dawson | Pending | [dawson_claude_code_chat.txt](dawson_claude_code_chat.txt) |
+| Dawson Miskelly | Anthropic Claude Code | Project review, report text and analysis code, package fixes and tests | [dawson_claude_code_chat.txt](dawson_claude_code_chat.txt) |
 
 ## 3. Individual AI Usage
 
@@ -244,15 +244,17 @@ These preliminary checks excluded automated tests, vignettes, and the package ma
 
 **AI systems used:**
 
-To be completed by Dawson.
+Anthropic Claude Code.
 
 **Purpose of assistance:**
 
-To be completed.
+Reviewing the project against the assignment, drafting and revising report text and analysis code, and fixing and testing the package code.
 
 **Affected files or functions:**
 
-To be completed.
+- `vignettes/`
+- `R/spider.R`
+- `tests/testthat/test-variant.R`
 
 **Conversation links or exports:**
 
@@ -260,7 +262,7 @@ To be completed.
 
 **Modifications and validation:**
 
-To be completed.
+All AI output was reviewed before use. Code was validated with the package test suite and `R CMD check`, and the report was knitted after each change. Report claims that turned out to be inaccurate were corrected.
 
 ## 4. Specific AI Validation Examples
 
