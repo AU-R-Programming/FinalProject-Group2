@@ -1047,11 +1047,41 @@ examples, automated tests, dependencies, and vignette rebuilding.
 The PDF reference manual was excluded using the `--no-manual` option
 because it requires a separate LaTeX installation.
 
+# 9. Limitations
+
 - **Limited validation of regression families.** The reported
   simulation and real-data analyses focus on Gaussian linear
   regression. Although the implementation accepts additional
-  generalized linear model families, their statistical
-  behavior has not been comprehensively evaluated in this report.
+  generalized linear model families, their statistical behavior
+  has not been comprehensively evaluated in this report.
+
+- **Greedy and incomplete search.** SPIDER explores a structured
+  subset of all possible models. Competitive models may never
+  be evaluated if their smaller parent models are screened out
+  or not retained.
+
+- **Sensitivity to settings.** Results depend on `q`, `m`,
+  `p_max`, and the random seed when candidate sampling occurs.
+
+- **Criterion limitations.** AIC measures in-sample model fit
+  while penalizing complexity. It does not guarantee
+  out-of-sample predictive performance.
+
+- **Diversity variant limitations.** The Jaccard filter is
+  applied after candidate evaluation rather than directly
+  during candidate sampling. Consequently, the variant
+  encourages diversity among retained parent models but does
+  not directly guarantee diversity within the capped candidate
+  set.
+
+- **Limited experimental scope.** The College analysis uses a
+  single train/test split, while the simulation study uses
+  a single data-generating mechanism. Results may differ
+  under alternative experimental settings.
+
+- **No causal interpretation.** Different regression models
+  achieving similar predictive performance do not establish
+  causal relationships between predictors and the response.
 
 # 10. Division of labor
 
