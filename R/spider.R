@@ -191,6 +191,7 @@ spider <- function(
     stop(paste(errors_list, collapse = "\n"), call. = FALSE)
   }
   
+  stopping_reason <- NULL
   set.seed(seed)
   
   # --- Helper to fit and score a predictor index vector ---
@@ -247,7 +248,6 @@ spider <- function(
   }
   
   clean_stop <- function(reason) {
-    stopping_reason <<- reason
     completed_depth <- length(group)
     if (completed_depth > 0L) {
       dim_names <- paste0("dimension_", seq_len(completed_depth))
@@ -266,7 +266,7 @@ spider <- function(
       capped_dimensions = capped_dimensions,
       seed_rule = seed,
       completed_depth = completed_depth,
-      stopping_reason = stopping_reason,
+      stopping_reason = reason,
       warnings = warnings_list,
       errors = errors_list
     )
@@ -291,7 +291,6 @@ spider <- function(
   selected_group <- list()
   criteria <- list()
   thresholds <- numeric()
-  stopping_reason <- NULL
   
   if (all(is.na(singleton_scores))) {
     return(clean_stop("Stopped cleanly: all singleton candidate models failed"))
@@ -312,12 +311,27 @@ spider <- function(
     retained_rows_1 <- which.min(criteria[[1]])
   }
   
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD:SPIDER_source.R
+  sel_1 <- group_1[retained_rows_1, , drop = FALSE]
+  storage.mode(sel_1) <- "integer"
+  selected_group[[1]] <- sel_1
+  
+  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
+  expansion_pool <- as.integer(group_1[, 1L])
+=======
+>>>>>>> Stashed changes
   selected_group[[1]] <- as.integer(retained_rows_1)
 
   # Screening: the retained singletons form a fixed expansion pool
   id_screening <- sort(as.integer(group_1[retained_rows_1, 1L]))
   parent_models <- as.list(id_screening)
   expansion_pool <- id_screening
+<<<<<<< Updated upstream
+=======
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
   
   d <- 2L
   
@@ -351,7 +365,15 @@ spider <- function(
     if (length(candidates_list) > m) {
       sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
       candidates_list <- candidates_list[sampled_idx]
+<<<<<<< Updated upstream
       capped_dimensions <- c(capped_dimensions, d)
+=======
+<<<<<<< HEAD:SPIDER_source.R
+      add_warning(paste0("Candidate cap m reached at dimension ", d))
+=======
+      capped_dimensions <- c(capped_dimensions, d)
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
     }
     
     dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
@@ -387,6 +409,21 @@ spider <- function(
     d <- d + 1L
   }
   
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD:SPIDER_source.R
+  selected_group_indices <- vector("list", length(group))
+  for (idx in seq_along(group)) {
+    g_mat <- group[[idx]]
+    s_mat <- selected_group[[idx]]
+    g_keys <- apply(g_mat, 1L, paste, collapse = ",")
+    s_keys <- apply(s_mat, 1L, paste, collapse = ",")
+    selected_group_indices[[idx]] <- as.integer(match(s_keys, g_keys))
+  }
+  
+=======
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
   completed_depth <- length(group)
   dim_names <- paste0("dimension_", seq_len(completed_depth))
   names(group) <- dim_names
@@ -430,6 +467,12 @@ spider <- function(
   spider
 }
 
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD:SPIDER_source.R
+# Variant
+=======
+>>>>>>> Stashed changes
 #' Diversity-SPIDER model search
 #'
 #' A variant of [spider()] that removes near-duplicate models before
@@ -468,6 +511,10 @@ spider <- function(
 #' print(result)
 #'
 #' @export
+<<<<<<< Updated upstream
+=======
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
 spider_diversity <- function(
     y,
     X,
@@ -718,7 +765,6 @@ spider_diversity <- function(
   stopping_reason <- NULL
   
   clean_stop <- function(reason) {
-    stopping_reason <<- reason
     completed_depth <- length(group)
     if (completed_depth > 0L) {
       dim_names <- paste0("dimension_", seq_len(completed_depth))
@@ -752,7 +798,7 @@ spider_diversity <- function(
       capped_dimensions = capped_dimensions,
       seed_rule = seed,
       completed_depth = completed_depth,
-      stopping_reason = stopping_reason,
+      stopping_reason = reason,
       warnings = warnings_list,
       errors = errors_list
     )
@@ -787,7 +833,6 @@ spider_diversity <- function(
   group[[1]] <- group_1
   criteria[[1]] <- scores_1
   
-  # Jaccard filter before score selection
   jac_1 <- filter_by_jaccard(group_1, dim_cols = 1L)
   excluded_group[[1]] <- jac_1$excluded_mat
   too_similar[[1]] <- jac_1$too_similar
@@ -795,7 +840,6 @@ spider_diversity <- function(
   jac_kept_mat_1 <- jac_1$kept_mat
   jac_kept_scores_1 <- scores_1[jac_1$kept_rows]
   
-  # Score selection on the Jaccard-selected groups
   thresh_1 <- as.numeric(
     stats::quantile(jac_kept_scores_1, probs = q, type = quantile_type, names = FALSE)
   )
@@ -810,10 +854,21 @@ spider_diversity <- function(
   storage.mode(sel_1) <- "integer"
   selected_mats[[1]] <- sel_1
   
+<<<<<<< Updated upstream
+=======
+<<<<<<< HEAD:SPIDER_source.R
+  parent_models <- lapply(seq_len(nrow(sel_1)), function(r) as.integer(sel_1[r, ]))
+  expansion_pool <- as.integer(group_1[, 1L])
+=======
+>>>>>>> Stashed changes
   # Screening: the retained singletons form a fixed expansion pool
   id_screening <- sort(as.integer(sel_1[, 1L]))
   parent_models <- as.list(id_screening)
   expansion_pool <- id_screening
+<<<<<<< Updated upstream
+=======
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
   
   d <- 2L
   
@@ -847,7 +902,15 @@ spider_diversity <- function(
     if (length(candidates_list) > m) {
       sampled_idx <- sort(sample.int(length(candidates_list), size = m, replace = FALSE))
       candidates_list <- candidates_list[sampled_idx]
+<<<<<<< Updated upstream
       capped_dimensions <- c(capped_dimensions, d)
+=======
+<<<<<<< HEAD:SPIDER_source.R
+      add_warning(paste0("Candidate cap m reached at dimension ", d))
+=======
+      capped_dimensions <- c(capped_dimensions, d)
+>>>>>>> 0b15e11e6a5a8f5faa4314af9e99377fbb5c10a1:R/spider.R
+>>>>>>> Stashed changes
     }
     
     dim_scores <- vapply(candidates_list, fit_model_by_idx, numeric(1))
@@ -866,7 +929,6 @@ spider_diversity <- function(
     group[[d]] <- cand_matrix
     criteria[[d]] <- dim_scores
     
-    # Jaccard filter before score selection
     jac_d <- filter_by_jaccard(cand_matrix, dim_cols = d)
     excluded_group[[d]] <- jac_d$excluded_mat
     too_similar[[d]] <- jac_d$too_similar
@@ -874,7 +936,6 @@ spider_diversity <- function(
     jac_kept_mat_d <- jac_d$kept_mat
     jac_kept_scores_d <- dim_scores[jac_d$kept_rows]
     
-    # Score selection on the Jaccard-selected groups
     thresh_d <- as.numeric(
       stats::quantile(jac_kept_scores_d, probs = q, type = quantile_type, names = FALSE)
     )
@@ -901,7 +962,6 @@ spider_diversity <- function(
   names(too_similar) <- dim_names
   names(criteria) <- dim_names
   
-  # Convert final selected models into matching row indices of group[[idx]]
   selected_group_indices <- vector("list", completed_depth)
   for (idx in seq_len(completed_depth)) {
     g_mat <- group[[idx]]
@@ -951,6 +1011,4 @@ spider_diversity <- function(
   
   spider
 }
-
-
 

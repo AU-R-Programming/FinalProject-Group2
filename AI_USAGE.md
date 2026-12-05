@@ -20,23 +20,28 @@ AI assistance was used to support project organization, software development, de
 
 **AI systems used:**
 
-To be completed by Conley.
+ChatGPT and Gemini
 
 **Purpose of assistance:**
 
-To be completed.
+Help with bug fixes, creation of both functions, and explanations about the process of selection as well as specifics about the function. Also help with creation of DESIGN.md.
 
 **Affected files or functions:**
 
-To be completed.
+Any code for the functions: spider and spider_diversity are affected. DESIGN.md was created with AI assisted but all words are mine.
 
 **Conversation links or exports:**
-
-To be completed.
+Examples messages to me from my prompts:
+-Lower-is-better orientation: Retention (<= threshold) and fallback (which.min) assume smaller criterion values are better (such as AIC or BIC). Metrics where higher values are better (such as R^2 or log-likelihood) require reversing the comparison and tie-breaker.
+-I have updated spider_documentation.md using your exact wording, formatting the section headers as Markdown headings (# and ##) and wrapping your [object] names in inline code ticks so they render cleanly without being parsed as Markdown links.
 
 **Modifications and validation:**
-
-To be completed.
+Examples messages to me from my prompts:
+-Clean stop when all candidates fail: Added clean_stop() so that if every model fails at dimension 1 (all(is.na(singleton_scores))) or at any higher dimension (!any(valid_mask)), the function records the reason in meta$stopping_reason and meta$errors, names completed dimensions cleanly, and returns a valid "spider" object rather than aborting with an unformatted stop(...).
+-Got it—instead of dropping rows from selected_group or calling na.omit(), each dimension e records a logical (or indicator) vector in too_similar[[e]] aligned with the rows of selected_group[[e]], flagging which selected models are too similar to a previously kept model.
+ssues in the similarity checker & return block
+-Infinite while loop: e starts at 1 and is never incremented (e <- e + 1L), so while (e < length(selected_group)) loops forever whenever length(selected_group) > 1.
+-Wrong loop bounds (seq_len(selected_group[[e]])): selected_group[[e]] is a matrix, not a count. Calling seq_len(matrix) in R uses length(matrix) (rows × columns) rather than nrow(selected_group[[e]]).
 
 ### 3.2. Emir Karabiber
 
